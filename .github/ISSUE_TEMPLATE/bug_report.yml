@@ -1,0 +1,50 @@
+name: 🐞 Bug 报告
+description: 报告一个可以复现的问题
+title: "[bug] "
+labels: ["bug"]
+body:
+  - type: markdown
+    attributes:
+      value: |
+        感谢反馈。请尽量写清复现步骤，能附截图或控制台报错最好。
+  - type: textarea
+    id: symptom
+    attributes:
+      label: 现象
+      description: 实际发生了什么？你期望是什么？
+      placeholder: 例如：在镖局院内撞到看不见的墙，停在原地无法前进。
+    validations:
+      required: true
+  - type: textarea
+    id: steps
+    attributes:
+      label: 复现步骤
+      placeholder: |
+        1. 从青溪村驿站传送到天工城
+        2. 走到东南角镖局
+        3. 贴着东墙往北走
+    validations:
+      required: true
+  - type: dropdown
+    id: area
+    attributes:
+      label: 涉及模块
+      options:
+        - 战斗 / 武器 / 连携
+        - 场景 / 建筑 / 碰撞
+        - NPC / 任务 / 悬赏
+        - 存档 / 账号
+        - 界面 / 交互
+        - 其他
+    validations:
+      required: true
+  - type: input
+    id: env
+    attributes:
+      label: 环境
+      placeholder: Chrome 131 / Windows 11 / 单机 or 联机
+  - type: textarea
+    id: extra
+    attributes:
+      label: 截图 / 控制台报错
+      description: F12 → Console 的报错，或把截图拖到这里

@@ -1,0 +1,36 @@
+name: 💡 功能建议
+description: 提出新玩法、新内容或体验改进
+title: "[feat] "
+labels: ["enhancement"]
+body:
+  - type: textarea
+    id: idea
+    attributes:
+      label: 想要什么
+      description: 一句话说清你的想法
+    validations:
+      required: true
+  - type: textarea
+    id: why
+    attributes:
+      label: 为什么需要
+      description: 解决了什么问题？让哪部分体验更好？
+  - type: dropdown
+    id: area
+    attributes:
+      label: 方向
+      options:
+        - 新招式 / 新武器 / 新心法
+        - 新场景 / 新建筑
+        - 新敌人 / 新首领
+        - 任务 / 悬赏 / 剧情
+        - 系统 / 数值 / 平衡
+        - 界面 / 手感 / 音效
+        - 其他
+  - type: checkboxes
+    id: ready
+    attributes:
+      label: 你愿意参与实现吗
+      options:
+        - label: 我可以提 PR
+        - label: 我可以提供美术/文案建议
