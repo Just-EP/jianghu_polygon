@@ -1,0 +1,210 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+  <head>
+    <meta charset="UTF-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1.0, user-scalable=no" />
+    <title>江湖·低多边形 — 青溪村</title>
+    <link rel="icon" href="data:image/svg+xml,<svg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 32 32'><rect width='32' height='32' fill='%232B2B2B'/><path d='M8 24L24 8M20 6l6 6' stroke='%23C04851' stroke-width='3' stroke-linecap='round'/></svg>" />
+  </head>
+  <body>
+    <canvas id="game"></canvas>
+
+    <div id="hud">
+      <!-- 左上：等级 / 气血 / 真气 -->
+      <div class="vitals">
+        <div class="seal">侠</div>
+        <div class="vit-col">
+          <div class="lv-row">
+            <span id="lv-badge" class="lv-badge">LV.1</span>
+            <div class="bar exp"><i id="exp-fill"></i><span id="exp-text">0 / 125</span></div>
+          </div>
+          <div class="bar hp"><i id="hp-fill"></i><span id="hp-text">气血 240 / 240</span></div>
+          <div class="bar qi"><i id="qi-fill"></i><span id="qi-text">真气 100 / 100</span></div>
+          <div class="bar rage"><i id="rage-fill"></i><span id="rage-text">战意 0 / 100</span></div>
+          <div class="status-row" id="status-row"></div>
+        </div>
+      </div>
+
+      <!-- 右上：场景 / 任务追踪 / 货币 -->
+      <div class="realm">
+        <div class="realm-name" id="scene-name">青溪村</div>
+        <div class="quest-box" id="quest-box">
+          <div class="q-title">【初入江湖】</div>
+          <div class="q-desc">击败 5 名荒郊山贼</div>
+          <div class="q-prog"><b id="q-now">0</b> / <span id="q-need">5</span></div>
+        </div>
+        <div class="purse">
+          <span><i class="coin"></i><b id="copper-text">0</b></span>
+          <span><i class="stone"></i><b id="stone-text">0</b></span>
+        </div>
+      </div>
+
+      <div id="banner" class="banner"></div>
+
+      <!-- 精英 / 头目血条（含韧性） -->
+      <div id="target" class="target hidden">
+        <div class="tb-name" id="tb-name">头目</div>
+        <div class="tb-hp"><i id="tb-hp-fill"></i></div>
+        <div class="tb-poise"><i id="tb-poise-fill"></i></div>
+      </div>
+
+      <!-- 奇遇卷轴通知 / 罗盘指引 -->
+      <div id="encounter-note" class="encounter-note">
+        <div class="en-title"></div>
+        <div class="en-sub"></div>
+      </div>
+      <div id="encounter-marker" class="encounter-marker hidden"></div>
+
+      <!-- 切兵窗口 / 势层数 -->
+      <div id="combo-hud" class="combo-hud">
+        <div class="combo-pips"><i></i><i></i><i></i></div>
+        <div class="combo-bar"><b></b></div>
+      </div>
+
+      <!-- 底部武学栏 -->
+      <div class="wuxue-bar">
+        <div class="wb-side">
+          <div class="wb-title">双兵 · 易武</div>
+          <div id="weapon-slots" class="weapon-slots"></div>
+        </div>
+        <div class="wb-divider"></div>
+        <div id="skill-slots" class="skill-slots"></div>
+      </div>
+
+      <div id="floaters" class="floaters"></div>
+      <div id="toasts" class="toasts"></div>
+      <div id="loot-hint" class="loot-hint"></div>
+
+      <div id="fade" class="fade"></div>
+      <div id="inventory" class="panel modal hidden"></div>
+      <div id="attr-panel" class="panel modal hidden"></div>
+      <div id="forge-panel" class="panel modal hidden"></div>
+      <div id="dialogue" class="panel modal dialogue hidden"></div>
+      <div id="menu" class="panel modal menu hidden"></div>
+      <div id="xinfa-panel" class="panel modal hidden"></div>
+      <div id="bounty-panel" class="panel modal hidden"></div>
+      <div id="codex-panel" class="panel modal hidden"></div>
+      <div id="shop-panel" class="panel modal hidden"></div>
+      <div id="travel-panel" class="panel modal hidden"></div>
+      <div id="map-panel" class="panel modal hidden"></div>
+      <div id="debug" class="debug hidden"></div>
+
+      <div id="start" class="overlay">
+        <div class="scroll">
+          <div class="scroll-inner">
+            <h1 class="title">江湖<span>·</span>低多边形</h1>
+            <p class="subtitle">青溪村 · 竹影荒郊 · 黑风峡谷 · 武侠 ARPG</p>
+            <div class="controls">
+              <div><kbd>W A S D</kbd><span>行走江湖</span></div>
+              <div><kbd>鼠标</kbd><span>指向出招</span></div>
+              <div><kbd>左键 / J</kbd><span>普攻 / 蓄力</span></div>
+              <div><kbd>右键 / E</kbd><span>绝学</span></div>
+              <div><kbd>空格 / Shift</kbd><span>闪避 / 掠影步</span></div>
+              <div><kbd>Tab</kbd><span>易武换兵</span></div>
+              <div><kbd>R</kbd><span>江湖绝学（战意）</span></div>
+              <div><kbd>F</kbd><span>拾取 / 交谈 / 传送</span></div>
+              <div><kbd>C</kbd><span>侠客属性</span></div>
+              <div><kbd>K / L / H</kbd><span>心法 / 江湖录 / 悬赏</span></div>
+              <div><kbd>B</kbd><span>行囊背包</span></div>
+              <div><kbd>Esc</kbd><span>系统菜单</span></div>
+            </div>
+            <div id="auth" class="auth-box">
+              <div class="auth-tabs">
+                <button type="button" class="auth-tab is-on" data-tab="login">登 录</button>
+                <button type="button" class="auth-tab" data-tab="register">注 册</button>
+                <button type="button" class="auth-tab" data-tab="reset">找 回</button>
+              </div>
+
+              <form id="form-login" class="auth-form" autocomplete="on" novalidate>
+                <label class="field">
+                  <span>邮箱</span>
+                  <input id="login-email" type="email" autocomplete="username" placeholder="you@example.com" />
+                </label>
+                <label class="field">
+                  <span>密码</span>
+                  <input id="login-pass" type="password" autocomplete="current-password" placeholder="至少 8 位" />
+                </label>
+                <p class="auth-err" id="login-err"></p>
+                <button type="submit" class="ink-btn" id="login-btn">登 录 江 湖</button>
+                <p class="auth-alt"><button type="button" class="link-btn plain" id="forgot-btn">忘记密码？</button></p>
+              </form>
+
+              <form id="form-register" class="auth-form hidden" autocomplete="on" novalidate>
+                <label class="field">
+                  <span>邮箱</span>
+                  <span class="mail-row">
+                    <input id="reg-email" type="email" autocomplete="email" placeholder="you@example.com" />
+                    <button type="button" class="ink-btn tiny" id="send-code">验证邮箱</button>
+                  </span>
+                </label>
+                <label class="field hidden" id="code-field">
+                  <span>验证码</span>
+                  <input id="reg-code" inputmode="numeric" maxlength="6" placeholder="6 位数字" />
+                </label>
+                <label class="field">
+                  <span>密码</span>
+                  <input id="reg-pass" type="password" autocomplete="new-password" placeholder="至少 8 位" />
+                </label>
+                <label class="field">
+                  <span>确认</span>
+                  <input id="reg-pass2" type="password" autocomplete="new-password" placeholder="再次输入密码" />
+                </label>
+                <p class="auth-err" id="reg-err"></p>
+                <button type="submit" class="ink-btn" id="register-btn">完 成 注 册</button>
+              </form>
+
+              <form id="form-reset" class="auth-form hidden" autocomplete="on" novalidate>
+                <label class="field">
+                  <span>邮箱</span>
+                  <span class="mail-row">
+                    <input id="reset-email" type="email" autocomplete="email" placeholder="注册时使用的邮箱" />
+                    <button type="button" class="ink-btn tiny" id="reset-send">获取验证码</button>
+                  </span>
+                </label>
+                <label class="field">
+                  <span>验证码</span>
+                  <input id="reset-code" inputmode="numeric" maxlength="6" placeholder="6 位数字" />
+                </label>
+                <label class="field">
+                  <span>新密码</span>
+                  <input id="reset-pass" type="password" autocomplete="new-password" placeholder="至少 8 位" />
+                </label>
+                <label class="field">
+                  <span>确认</span>
+                  <input id="reset-pass2" type="password" autocomplete="new-password" placeholder="再次输入新密码" />
+                </label>
+                <p class="auth-err" id="reset-err"></p>
+                <button type="submit" class="ink-btn" id="reset-btn">重 置 密 码</button>
+                <p class="auth-alt"><button type="button" class="link-btn plain" id="back-login">返回登录</button></p>
+              </form>
+            </div>
+
+            <div id="start-actions" class="start-btns hidden">
+              <button id="start-btn" class="ink-btn">踏 入 江 湖</button>
+              <button id="continue-btn" class="ink-btn ghost hidden">继 续 上 次</button>
+            </div>
+
+            <div id="account-bar" class="account-bar hidden">
+              <span>江湖名籍 · <b id="account-email"></b></span>
+              <button type="button" id="logout-btn" class="link-btn">退出登录</button>
+            </div>
+
+            <p class="hint" id="start-hint">邮箱注册 · 进度存于本人名籍 · Esc 菜单可手动存档</p>
+          </div>
+        </div>
+      </div>
+
+      <div id="death" class="overlay hidden">
+        <div class="scroll death-scroll">
+          <div class="scroll-inner">
+            <h1 class="title dead">力 竭 倒 地</h1>
+            <p class="subtitle" id="death-stat">被村民抬回了青溪村</p>
+            <button id="respawn-btn" class="ink-btn">回 村 疗 伤</button>
+          </div>
+        </div>
+      </div>
+    </div>
+
+    <script type="module" src="/src/main.ts"></script>
+  </body>
+</html>

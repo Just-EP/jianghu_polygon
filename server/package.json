@@ -1,0 +1,18 @@
+{
+  "name": "jianghu-api",
+  "private": true,
+  "version": "1.0.0",
+  "type": "module",
+  "description": "江湖·低多边形 —— 账号与云存档 API",
+  "main": "server.mjs",
+  "scripts": {
+    "start": "node server.mjs",
+    "dev": "node --watch server.mjs"
+  },
+  "engines": {
+    "node": ">=22.5"
+  },
+  "dependencies": {
+    "nodemailer": "^6.9.16"
+  }
+}

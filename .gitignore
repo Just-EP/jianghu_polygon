@@ -1,0 +1,31 @@
+# 依赖
+node_modules/
+server/node_modules/
+
+# 构建产物
+dist/
+.vite/
+
+# 运行时数据与数据库（含用户账号，禁止提交）
+.tmp/
+server/data/
+*.db
+*.db-journal
+*.sqlite
+*.sqlite3
+
+# 环境变量与密钥
+.env
+.env.local
+*.env
+!server/.env.example
+
+# 系统 / 编辑器
+.DS_Store
+Thumbs.db
+.idea/
+.vscode/
+*.log
+
+# WorkBuddy 个人工作区记忆（不含项目源码）
+.workbuddy/

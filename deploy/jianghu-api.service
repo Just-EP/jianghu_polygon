@@ -1,0 +1,27 @@
+[Unit]
+Description=Jianghu API (账号 / 云存档)
+After=network-online.target
+Wants=network-online.target
+
+[Service]
+Type=simple
+User=pi
+Group=pi
+WorkingDirectory=/opt/jianghu-api
+EnvironmentFile=/etc/jianghu/api.env
+ExecStart=/usr/bin/node /opt/jianghu-api/server.mjs
+Restart=always
+RestartSec=3
+# 基础加固
+NoNewPrivileges=true
+PrivateTmp=true
+ProtectSystem=strict
+ProtectHome=read-only
+ReadWritePaths=/var/lib/jianghu
+ProtectKernelTunables=true
+ProtectControlGroups=true
+RestrictSUIDSGID=true
+LockPersonality=true
+
+[Install]
+WantedBy=multi-user.target
