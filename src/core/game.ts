@@ -295,13 +295,18 @@ export class Game {
 
       if (this.paused) {
         if (this.player.dead) return;
+        if (this.ui.isBagOpen() && this.ui.handleBagKey(k)) return;
         if (k === "home" && this.panels.isMenuOpen()) {
           this.setCamera("classic");
           this.panels.closeAll();
           return;
         }
         if (k === "m" && this.panels.isMapOpen()) { this.panels.closeAll(); return; }
-        if (k === "escape") { this.panels.closeAll(); return; }
+        if (k === "escape") {
+          if (this.ui.isBagOpen()) this.ui.closeInventory();
+          this.panels.closeAll();
+          return;
+        }
         if (k === "b") {
           if (this.ui.isBagOpen()) { this.ui.closeInventory(); this.panels.closeAll(); }
           else { this.panels.closeAll(); this.ui.toggleInventory(); this.paused = true; }

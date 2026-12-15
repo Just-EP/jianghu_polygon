@@ -1,7 +1,7 @@
 import * as THREE from "three";
 import type { Game } from "../core/game";
 import { RARITY, WEAPONS, type WeaponId } from "../core/palette";
-import { addToInventory, equipItem, gameStore, itemCrit, itemDps, removeFromInventory, type WeaponItem } from "../core/items";
+import { equipFromInventory, gameStore, itemCrit, itemDps, type WeaponItem } from "../core/items";
 import { rpgStore } from "../core/rpg";
 
 const ICONS: Record<WeaponId, string> = {
@@ -41,6 +41,7 @@ export class WuxiaUI {
   private toastsEl: HTMLElement;
   private floatersEl: HTMLElement;
   inventoryEl: HTMLElement;
+  readonly chooseSlot = new URLSearchParams(location.search).get("bag") === "slots";
   private weaponSlotsEl: HTMLElement;
   private skillSlotsEl: HTMLElement;
   private hud: HTMLElement;
@@ -338,20 +339,71 @@ export class WuxiaUI {
     gameStore.setState({ inventoryOpen: false });
   }
 
+  private equip(item: WeaponItem, slot: 0 | 1) {
+    if (!equipFromInventory(item, slot)) return;
+    if (slot === this.game.player.activeSlot) this.game.player.equip(slot);
+    else this.game.refreshResonance();
+    this.game.audio.pickup(item.rarity);
+    this.game.toast(`${slot === 0 ? "主兵" : "副兵"} · 已装备 ${item.name}`);
+    this.game.autosave();
+  }
+
+  private showSlotChoices(item: WeaponItem) {
+    const { slots, active } = gameStore.getState();
+    const scroll = this.inventoryEl.scrollTop;
+    this.inventoryEl.innerHTML = `
+      <h2>选择装备位置</h2>
+      <div class="bag-pick">
+        <svg viewBox="0 0 24 24">${ICONS[item.weaponId]}</svg>
+        <div><strong>${item.name}${item.plus ? " +" + item.plus : ""}</strong>
+          <div>${RARITY[item.rarity].name} · ${WEAPONS[item.weaponId].kind} · DPS ${Math.round(itemDps(item))}</div>
+        </div>
+      </div>
+      <div class="bag-targets">
+        ${slots.map((old, i) => {
+          const diff = Math.round(itemDps(item)) - Math.round(itemDps(old));
+          return `<button class="bag-target" data-slot="${i}">
+            <span class="bag-act"><kbd>${i + 1}</kbd>装备到${i ? "副兵" : "主兵"}${active === i ? "<em>手持</em>" : ""}</span>
+            <span class="bag-old">${old ? old.name + (old.plus ? " +" + old.plus : "") : "空槽"}</span>
+            <span>DPS 变化 <b class="${diff < 0 ? "loss" : "gain"}">${diff > 0 ? "+" : ""}${diff}</b></span>
+          </button>`;
+        }).join("")}
+      </div>
+      <button class="bag-cancel" data-cancel>取消 <small>Esc</small></button>`;
+    this.inventoryEl.querySelectorAll<HTMLButtonElement>("[data-slot]").forEach(btn => {
+      btn.onclick = () => this.equip(item, btn.dataset.slot === "0" ? 0 : 1);
+    });
+    this.inventoryEl.querySelector<HTMLButtonElement>("[data-cancel]")!.onclick = () => {
+      this.renderInventory();
+      this.inventoryEl.scrollTop = scroll;
+    };
+  }
+
+  handleBagKey(key: string) {
+    const selector = key === "escape" ? "[data-cancel]" : key === "1" || key === "2" ? `[data-slot="${Number(key) - 1}"]` : null;
+    const button = selector && this.inventoryEl.querySelector<HTMLButtonElement>(selector);
+    if (!button) return false;
+    button.click();
+    return true;
+  }
+
   private cardHtml(item: WeaponItem, equippedSlot?: 0 | 1): string {
     const def = WEAPONS[item.weaponId];
-    const active = gameStore.getState().slots[gameStore.getState().active];
-    const diff = active ? item.power - active.power : 0;
+    const { slots, active: held } = gameStore.getState();
+    const active = slots[held];
+    const diff = Math.round(itemDps(item)) - Math.round(itemDps(active));
+    const slotTag = equippedSlot === undefined ? (this.chooseSlot ? "选择装备" : "点击装备")
+      : (equippedSlot === 0 ? "主兵" : "副兵") + (held === equippedSlot ? " · 手持" : "");
     const plus = item.plus ? ` <span style="color:#b8863c">+${item.plus}</span>` : "";
     const atk = Math.round(def.dmg * (1 + (item.plus ?? 0) * 0.15));
     return `<div class="inv-card b-r${item.rarity} ${equippedSlot !== undefined ? "equipped" : ""}" data-uid="${item.uid}">
       <svg class="mini" viewBox="0 0 24 24" style="color:${RARITY[item.rarity].css}">${ICONS[item.weaponId]}</svg>
       <div class="info">
         <div class="nm ${RARITY_CLASS[item.rarity]}">${item.name}${plus}</div>
-        <div class="tag">${RARITY[item.rarity].name} · ${def.kind} · 攻击 ${atk} · 暴击 ${Math.round(itemCrit(item) * 100)}% · DPS ${Math.round(itemDps(item))}${equippedSlot === undefined && active ? ` <b style="color:${diff >= 0 ? "#4f7f4a" : "#8f2f37"}">${diff >= 0 ? "+" : ""}${diff}</b>` : ""}</div>
+        <div class="tag">${RARITY[item.rarity].name} · ${def.kind} · 攻击 ${atk} · 暴击 ${Math.round(itemCrit(item) * 100)}% · DPS ${Math.round(itemDps(item))}${equippedSlot === undefined && active && !this.chooseSlot ? ` <b style="color:${diff >= 0 ? "#4f7f4a" : "#8f2f37"}">${diff >= 0 ? "+" : ""}${diff}</b>` : ""}</div>
         <div class="afx">${item.affixes.map((a) => `「${a.name}」${a.text}`).join("<br>") || "<span style='opacity:.5'>无词缀</span>"}</div>
       </div>
-      ${equippedSlot !== undefined ? `<div class="slot-tag">${equippedSlot === 0 ? "主兵" : "副兵"}</div>` : `<div class="slot-tag" style="border-color:rgba(79,127,74,.5);color:#4f7f4a">点击装备</div>`}
+      <div class="slot-tag">${slotTag}</div>
     </div>`;
   }
 
@@ -361,7 +413,7 @@ export class WuxiaUI {
     const cards = st.inventory.map((it) => this.cardHtml(it)).join("");
     const equipped = st.slots.map((it, i) => (it ? this.cardHtml(it, i as 0 | 1) : "")).join("");
     this.inventoryEl.innerHTML = `
-      <h2>行 囊 <small>点击装备至当前主兵 · B 关闭</small></h2>
+      <h2>行 囊 <small>${this.chooseSlot ? "点击兵器选槽" : "点击替换手持兵器"} · B 关闭</small></h2>
       <div class="mat-row">
         <span>玄铁强化石 <b>${r.stones}</b></span>
         <span>铜钱 <b>${r.copper}</b></span>
@@ -371,21 +423,9 @@ export class WuxiaUI {
         ${equipped}
         ${cards || `<div class="inv-empty">囊中空空，去荒郊斩敌夺兵</div>`}
       </div>`;
-    this.inventoryEl.querySelectorAll<HTMLElement>(".inv-card[data-uid]").forEach((el) => {
-      el.addEventListener("click", () => {
-        const uid = Number(el.dataset.uid);
-        const item = gameStore.getState().inventory.find((i) => i.uid === uid);
-        if (!item) return;
-        const slot = gameStore.getState().active;
-        const old = gameStore.getState().slots[slot];
-        equipItem(slot, item);
-        removeFromInventory(uid);
-        if (old) addToInventory(old);
-        this.game.player.equip(slot);
-        this.game.audio.pickup(item.rarity);
-        this.game.toast(`已装备 ${item.name}`);
-        this.game.autosave();
-      });
+    this.inventoryEl.querySelectorAll<HTMLElement>(".inv-card:not(.equipped)").forEach((el, index) => {
+      const item = st.inventory[index];
+      el.onclick = () => this.chooseSlot ? this.showSlotChoices(item) : this.equip(item, st.active);
     });
   }
 

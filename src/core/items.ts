@@ -181,6 +181,21 @@ export const equipItem = (slot: 0 | 1, item: WeaponItem | null) => {
   gameStore.setState({ slots });
 };
 
+/** 行囊和装备栏一次交换，手持槽保持不变。 */
+export function equipFromInventory(item: WeaponItem, slot: 0 | 1): boolean {
+  const st = gameStore.getState();
+  const index = st.inventory.indexOf(item);
+  if (index < 0) return false;
+  const inventory = st.inventory.slice();
+  inventory.splice(index, 1);
+  const slots: GameState["slots"] = [...st.slots];
+  const previous = slots[slot];
+  if (previous) inventory.push(previous);
+  slots[slot] = item;
+  gameStore.setState({ slots, inventory });
+  return true;
+}
+
 export const setActiveSlot = (i: 0 | 1) => gameStore.setState({ active: i });
 
 export const addToInventory = (item: WeaponItem) => {

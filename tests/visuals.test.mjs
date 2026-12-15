@@ -14,7 +14,7 @@ const { Game, Scheduler } = await vite.ssrLoadModule("/src/core/game.ts");
 const { Effects } = await vite.ssrLoadModule("/src/core/effects.ts");
 const { basicAttack, castUltimate } = await vite.ssrLoadModule("/src/core/skills.ts");
 const { Player } = await vite.ssrLoadModule("/src/core/player.ts");
-const { equipItem, gameStore, makeItem } = await vite.ssrLoadModule("/src/core/items.ts");
+const { equipItem, equipFromInventory, gameStore, makeItem } = await vite.ssrLoadModule("/src/core/items.ts");
 const { createArrowGeometry, createShurikenGeometry, createBoss, createMinionRig } = await vite.ssrLoadModule("/src/core/meshFactory.ts");
 const { modelYaw, poseEnemy, strideAt } = await vite.ssrLoadModule("/src/core/enemyMotion.ts");
 const { CollisionWorld } = await vite.ssrLoadModule("/src/core/collision.ts");
@@ -876,4 +876,25 @@ test("禅师二阶段横扫后留出闪避间隔，冲锋有独立预警", t => 
   assert.ok(boss.state === "windup" && boss.bossMove === "charge" && foes.warning.visible);
   for (let i = 0; i < 21; i++) foes.update(1 / 60);
   assert.ok(p.hp === hp && boss.state === "windup");
+});
+
+test("行囊只换目标槽，双向保留手持槽；旧物归囊，重复确认和空槽不丢物", t => {
+  const before = gameStore.getState();
+  t.after(() => gameStore.setState(before));
+  const a = makeItem("greatsword"), b = makeItem("bow"), c = makeItem("sword");
+  for (const active of [0, 1]) {
+    const other = 1 - active;
+    gameStore.setState({ active, slots: [a, b], inventory: [c] });
+    assert.ok(equipFromInventory(c, other));
+    assert.ok(!equipFromInventory(c, other));
+    const st = gameStore.getState();
+    assert.equal(st.active, active);
+    assert.equal(st.slots[active], [a, b][active]);
+    assert.equal(st.slots[other], c);
+    assert.deepEqual(st.inventory, [[a, b][other]]);
+    equipItem(other, null);
+    assert.ok(equipFromInventory(st.inventory[0], other));
+    assert.deepEqual(gameStore.getState().slots, [a, b]);
+    assert.equal(gameStore.getState().inventory.length, 0);
+  }
 });
