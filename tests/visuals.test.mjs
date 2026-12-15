@@ -14,6 +14,7 @@ const { Game, Scheduler } = await vite.ssrLoadModule("/src/core/game.ts");
 const { Effects } = await vite.ssrLoadModule("/src/core/effects.ts");
 const { basicAttack, castUltimate } = await vite.ssrLoadModule("/src/core/skills.ts");
 const { Player } = await vite.ssrLoadModule("/src/core/player.ts");
+const { WuxiaUI } = await vite.ssrLoadModule("/src/ui/wuxiaUI.ts");
 const { equipItem, equipFromInventory, gameStore, makeItem } = await vite.ssrLoadModule("/src/core/items.ts");
 const { createArrowGeometry, createShurikenGeometry, createBoss, createMinionRig } = await vite.ssrLoadModule("/src/core/meshFactory.ts");
 const { modelYaw, poseEnemy, strideAt } = await vite.ssrLoadModule("/src/core/enemyMotion.ts");
@@ -876,6 +877,32 @@ test("禅师二阶段横扫后留出闪避间隔，冲锋有独立预警", t => 
   assert.ok(boss.state === "windup" && boss.bossMove === "charge" && foes.warning.visible);
   for (let i = 0; i < 21; i++) foes.update(1 / 60);
   assert.ok(p.hp === hp && boss.state === "windup");
+});
+
+test("行囊默认先选位置：点击兵器和取消都不换装，确认后才装备", t => {
+  const before = gameStore.getState();
+  t.after(() => gameStore.setState(before));
+  const item = makeItem("sword");
+  gameStore.setState({ inventory: [item], active: 0 });
+  const card = {}, cancel = {};
+  const choices = ["0", "1"].map(slot => ({ dataset: { slot } }));
+  const equipped = [];
+  const ui = Object.assign(Object.create(WuxiaUI.prototype), {
+    inventoryEl: {
+      querySelectorAll: selector => selector === "[data-slot]" ? choices : [card],
+      querySelector: () => cancel,
+    },
+    equip: (...args) => equipped.push(args),
+  });
+  ui.renderInventory();
+  card.onclick();
+  assert.deepEqual(equipped, []);
+  assert.match(ui.inventoryEl.innerHTML, /装备到主兵[\s\S]*装备到副兵/);
+  cancel.onclick();
+  assert.deepEqual(equipped, []);
+  card.onclick();
+  choices[1].onclick();
+  assert.deepEqual(equipped, [[item, 1]]);
 });
 
 test("行囊只换目标槽，双向保留手持槽；旧物归囊，重复确认和空槽不丢物", t => {

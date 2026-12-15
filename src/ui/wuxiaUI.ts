@@ -41,7 +41,6 @@ export class WuxiaUI {
   private toastsEl: HTMLElement;
   private floatersEl: HTMLElement;
   inventoryEl: HTMLElement;
-  readonly chooseSlot = new URLSearchParams(location.search).get("bag") === "slots";
   private weaponSlotsEl: HTMLElement;
   private skillSlotsEl: HTMLElement;
   private hud: HTMLElement;
@@ -389,10 +388,8 @@ export class WuxiaUI {
 
   private cardHtml(item: WeaponItem, equippedSlot?: 0 | 1): string {
     const def = WEAPONS[item.weaponId];
-    const { slots, active: held } = gameStore.getState();
-    const active = slots[held];
-    const diff = Math.round(itemDps(item)) - Math.round(itemDps(active));
-    const slotTag = equippedSlot === undefined ? (this.chooseSlot ? "选择装备" : "点击装备")
+    const held = gameStore.getState().active;
+    const slotTag = equippedSlot === undefined ? "选择位置"
       : (equippedSlot === 0 ? "主兵" : "副兵") + (held === equippedSlot ? " · 手持" : "");
     const plus = item.plus ? ` <span style="color:#b8863c">+${item.plus}</span>` : "";
     const atk = Math.round(def.dmg * (1 + (item.plus ?? 0) * 0.15));
@@ -400,7 +397,7 @@ export class WuxiaUI {
       <svg class="mini" viewBox="0 0 24 24" style="color:${RARITY[item.rarity].css}">${ICONS[item.weaponId]}</svg>
       <div class="info">
         <div class="nm ${RARITY_CLASS[item.rarity]}">${item.name}${plus}</div>
-        <div class="tag">${RARITY[item.rarity].name} · ${def.kind} · 攻击 ${atk} · 暴击 ${Math.round(itemCrit(item) * 100)}% · DPS ${Math.round(itemDps(item))}${equippedSlot === undefined && active && !this.chooseSlot ? ` <b style="color:${diff >= 0 ? "#4f7f4a" : "#8f2f37"}">${diff >= 0 ? "+" : ""}${diff}</b>` : ""}</div>
+        <div class="tag">${RARITY[item.rarity].name} · ${def.kind} · 攻击 ${atk} · 暴击 ${Math.round(itemCrit(item) * 100)}% · DPS ${Math.round(itemDps(item))}</div>
         <div class="afx">${item.affixes.map((a) => `「${a.name}」${a.text}`).join("<br>") || "<span style='opacity:.5'>无词缀</span>"}</div>
       </div>
       <div class="slot-tag">${slotTag}</div>
@@ -413,7 +410,7 @@ export class WuxiaUI {
     const cards = st.inventory.map((it) => this.cardHtml(it)).join("");
     const equipped = st.slots.map((it, i) => (it ? this.cardHtml(it, i as 0 | 1) : "")).join("");
     this.inventoryEl.innerHTML = `
-      <h2>行 囊 <small>${this.chooseSlot ? "点击兵器选槽" : "点击替换手持兵器"} · B 关闭</small></h2>
+      <h2>行 囊 <small>点击兵器，选择主兵或副兵 · B 关闭</small></h2>
       <div class="mat-row">
         <span>玄铁强化石 <b>${r.stones}</b></span>
         <span>铜钱 <b>${r.copper}</b></span>
@@ -424,8 +421,7 @@ export class WuxiaUI {
         ${cards || `<div class="inv-empty">囊中空空，去荒郊斩敌夺兵</div>`}
       </div>`;
     this.inventoryEl.querySelectorAll<HTMLElement>(".inv-card:not(.equipped)").forEach((el, index) => {
-      const item = st.inventory[index];
-      el.onclick = () => this.chooseSlot ? this.showSlotChoices(item) : this.equip(item, st.active);
+      el.onclick = () => this.showSlotChoices(st.inventory[index]);
     });
   }
 
