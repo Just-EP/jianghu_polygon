@@ -783,6 +783,7 @@ function buildNpcProp(kind?: string): THREE.Group | null {
 export function createNpc(kind: NpcKind): NpcRef {
   const look = NPC_LOOKS[kind] ?? NPC_LOOKS.elder;
   const rig = new WuxiaCharacterBuilder(look.palette, {
+    npc: true,
     hat: look.hat,
     beard: look.beard,
     apron: look.apron,
