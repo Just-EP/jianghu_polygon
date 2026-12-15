@@ -10,14 +10,15 @@ const vite = await createServer({
 after(() => vite.close());
 const { OrbitCamera, hitGround } = await vite.ssrLoadModule("/src/core/camera.ts");
 const { CameraSight, markSight } = await vite.ssrLoadModule("/src/core/cameraSight.ts");
-const { Game } = await vite.ssrLoadModule("/src/core/game.ts");
+const { Game, Scheduler } = await vite.ssrLoadModule("/src/core/game.ts");
 const { Effects } = await vite.ssrLoadModule("/src/core/effects.ts");
 const { basicAttack, castUltimate } = await vite.ssrLoadModule("/src/core/skills.ts");
 const { Player } = await vite.ssrLoadModule("/src/core/player.ts");
 const { equipItem, gameStore, makeItem } = await vite.ssrLoadModule("/src/core/items.ts");
 const { createArrowGeometry, createShurikenGeometry, createBoss, createMinionRig } = await vite.ssrLoadModule("/src/core/meshFactory.ts");
 const { modelYaw, poseEnemy, strideAt } = await vite.ssrLoadModule("/src/core/enemyMotion.ts");
-const { ProjectileSystem } = await vite.ssrLoadModule("/src/core/combat.ts");
+const { CollisionWorld } = await vite.ssrLoadModule("/src/core/collision.ts");
+const { EnemyManager, ProjectileSystem } = await vite.ssrLoadModule("/src/core/combat.ts");
 const { altarHeight } = await vite.ssrLoadModule("/src/core/ProceduralProps.ts");
 const { WuxiaCharacterBuilder } = await vite.ssrLoadModule("/src/core/WuxiaCharacterBuilder.ts");
 
@@ -74,7 +75,7 @@ function skillScene(weaponId) {
     player: {
       pos: new Vector3(0, 0, 48), dir: new Vector3(1, 0, 0),
       stats: { iaiBonus: 0, area: 0, atkMul: 0, flatAtk: 0 },
-      qi: 100, invuln: 0, startAnim() {}, rig: {},
+      qi: 100, invuln: 0, status: { canAct: true }, startAnim() {}, rig: {},
     },
     weaponAtkMul: 1, dmgMul: 1,
     combo: { onAttack: () => ({ chained: false }) },
@@ -308,8 +309,13 @@ test("箭雨三波共 30 次落点，箭和拖影一并回收", () => {
   const before = game.scene.children.length;
   let hits = 0;
   const target = { pos: game.aimPoint, radius: 5 };
-  game.enemies = { alive: () => [target], damage: () => hits++ };
+  game.enemies = { alive: () => [target], damage: (_, dmg) => {
+    assert.ok(dmg > 17 && dmg < 20, "箭雨仍按起手时的弓计算伤害");
+    hits++;
+  } };
   assert.equal(castUltimate(game), true);
+  game.weaponId = "greatsword";
+  game.player.meleeEpoch = 1;
   const [rain] = game.movers;
   const batches = game.scene.children.slice(before);
   assert.equal(batches.length, 2);
@@ -572,7 +578,7 @@ test("近战普攻命中前换兵不再打出旧招，切回也不补刀；命�
 });
 
 test("按下即区分转镜与攻击；先松 Alt、移出、失焦或暂停均不放箭", t => {
-  const game = Object.assign(Object.create(Game.prototype), { player: {} });
+  const game = Object.assign(Object.create(Game.prototype), { player: { status: { canAct: true } } });
   Object.defineProperty(game, "weaponId", { value: "bow" });
   const { canvas, send } = bindControls(t, game);
   for (const button of [0, 1]) {
@@ -614,4 +620,260 @@ test("震屏不改变准星射线，首领离开视野距离后恢复玩家缩�
   game.enemies.boss.pos.z = 20;
   for (let i = 0; i < 300; i++) game.updateAim(1 / 60);
   assert.ok(camera.position.distanceTo(new Vector3(13.5, 17.5, 13.5)) < 0.01);
+});
+
+function arena(t) {
+  const ctx = swapScene(t);
+  const { game, p } = ctx;
+  Object.assign(game, {
+    scheduler: new Scheduler(), rage: 0, shake: 0, ultCd: 0,
+    ui: { flashHurt() {}, spawnFloater() {}, bossHp() {} },
+    stunHalos: { show() {} },
+  });
+  Object.assign(game.audio, { dash() {}, hurt() {}, roar() {} });
+  game.scenes.collision = new CollisionWorld();
+  game.enemies = new EnemyManager(game, null);
+  game.projectiles = new ProjectileSystem(game, createArrowGeometry(), createShurikenGeometry());
+  const tick = (dt = 1 / 60) => {
+    game.time += dt;
+    game.tryBasic(false);
+    p.update(dt, new Vector3(), game.aimAngle, false);
+    game.scheduler.update(dt);
+    game.enemies.update(dt);
+    game.projectiles.update(dt);
+  };
+  return { ...ctx, tick, foes: game.enemies };
+}
+
+test("铜人砸地：闪避免伤、免控、不给战意；受击保护不挡流血", t => {
+  const { game, p, foes } = arena(t);
+  const e = foes.spawn("bronze", new Vector3(0, 0, -2));
+  const slam = () => {
+    e.state = "windup"; e.stateT = 0.01;
+    foes.update(0.02);
+  };
+  const hp = p.hp;
+  p.tryDash(p.dir);
+  slam();
+  assert.deepEqual([p.hp, p.pos.z, p.status.canAct, p.status.consumeImpulse(), game.rage], [hp, 0, true, null, 0]);
+  p.update(0.4, new Vector3(), 0, false);
+  slam();
+  const damaged = p.hp;
+  assert.ok(damaged < hp && p.status.stunned && p.status.consumeImpulse().force === 10);
+  slam();
+  assert.deepEqual([p.hp, game.rage, p.status.consumeImpulse()], [damaged, 3, null]);
+  p.status.apply("BLEED", { dur: 2, atk: 4 });
+  p.update(0.5, new Vector3(), 0, false);
+  assert.equal(p.hp, damaged - 4);
+});
+
+test("禅师音波：延迟爆发时才判定闪避，站定只受击一次", t => {
+  const { game, p, foes } = arena(t);
+  const boss = foes.spawnBoss(new Vector3(0, 0, -3), 1, "zen");
+  const cast = () => {
+    Object.assign(boss, { state: "windup", stateT: 0.01, bossMove: "sonic" });
+    foes.update(0.02);
+    game.scheduler.update(0.54);
+  };
+  const hp = p.hp;
+  cast();
+  p.tryDash(p.dir);
+  game.scheduler.update(0.02);
+  assert.deepEqual([p.hp, game.rage, p.status.consumeImpulse()], [hp, 0, null]);
+  p.update(0.4, new Vector3(), 0, false);
+  cast();
+  assert.equal(p.hp, hp);
+  game.scheduler.update(0.02);
+  assert.ok(p.hp < hp && p.status.consumeImpulse().force === 12);
+  assert.equal(game.rage, 3);
+});
+
+test("闪避或眩晕打断未命中的近战，已命中的一刀和独立任务不撤回", t => {
+  const { game, p, foes, key, tick } = arena(t);
+  let hits = 0, sweeps = 0, callbacks = 0;
+  foes.spawnDummy(new Vector3(2, 0, 0));
+  foes.damage = () => hits++;
+  game.effects.sweep = () => sweeps++;
+  for (const action of ["dash", "stun", "late"]) {
+    p.dashCd = 0;
+    p.pos.set(0, 0, 0);
+    key("j");
+    game.scheduler.after(0.5, () => callbacks++);
+    if (action === "late") for (let i = 0; i < 25; i++) tick();
+    if (action === "stun") p.status.apply("STUN", { dur: 0.2 });
+    else assert.ok(p.tryDash(p.dir));
+    for (let i = 0; i < 60; i++) tick();
+    const expected = action === "late" ? 1 : 0;
+    assert.deepEqual([hits, sweeps], [expected, expected], action);
+  }
+  assert.equal(callbacks, 3);
+});
+
+test("绝学换兵中断：跳斩不落伤害、居合不再位移，扫枪后换兵不会追加掷枪", t => {
+  const { game, p, key, foes } = arena(t);
+  foes.spawnDummy(new Vector3(2, 0, 0));
+  let hits = 0;
+  foes.damage = () => hits++;
+  for (const id of ["greatsword", "odachi", "spear"]) {
+    equipItem(0, makeItem(id, 0));
+    p.equip(0);
+    game.ultCd = 0;
+    p.qi = 100;
+    game.aimPoint.set(2, 0, 0);
+    assert.ok(castUltimate(game));
+    if (id === "spear") game.scheduler.update(0.13);
+    key("2");
+    game.scheduler.update(1);
+    assert.equal(game.projectiles.pools.spear.items.length, 0);
+    assert.equal(p.leap, null);
+    for (const m of game.movers) assert.equal(m.update(0.1), false);
+    assert.equal(hits, id === "spear" ? 1 : 0);
+  }
+});
+
+test("道士每次一符一阵，弓弩只发箭；法阵锁定原地，命中才减速", t => {
+  const { game, p, foes } = arena(t);
+  const fire = kind => {
+    const e = foes.spawn(kind, new Vector3(0, 0, -8));
+    e.state = "windup"; e.stateT = 0.01;
+    foes.update(0.02);
+    e.cd = 20;
+    return e;
+  };
+  const hp = p.hp;
+  fire("archer"); fire("crossbow");
+  assert.ok(game.scheduler.isEmpty());
+  assert.equal(game.projectiles.pools.arrow.items.length, 2);
+  game.projectiles.clear();
+  fire("taoist");
+  assert.ok(!game.scheduler.isEmpty());
+  assert.equal(game.projectiles.pools.talisman.items.length, 1);
+  p.invuln = 1;
+  for (let i = 0; i < 40; i++) game.projectiles.update(1 / 60);
+  assert.ok(!p.status.has("SLOW") && p.hp === hp);
+  p.invuln = 0;
+  p.pos.x = 3.1;
+  game.scheduler.update(1);
+  assert.equal(p.hp, hp);
+  p.pos.x = 0;
+  fire("taoist");
+  game.projectiles.clear();
+  game.scheduler.update(0.94);
+  assert.equal(p.hp, hp);
+  game.scheduler.update(0.011);
+  assert.ok(p.hp < hp && p.status.remaining("SLOW") === 2);
+  assert.ok(game.scheduler.isEmpty());
+});
+
+test("首领最后 0.2 秒锁向，横扫和冲锋沿预警出招，背后可躲，震地无死角", t => {
+  const { game, p, foes } = arena(t);
+  const boss = foes.spawnBoss(new Vector3());
+  const hp = p.hp;
+  for (const move of ["sweep", "charge", "quake"]) {
+    Object.assign(boss, { state: "windup", stateT: 0.29, bossMove: move, yaw: 0 });
+    boss.pos.set(0, 0, 0);
+    p.pos.set(3, 0, 0);
+    foes.update(0.05);
+    foes.update(0.05);
+    assert.equal(foes.warning.material.uniforms.yaw.value, Math.PI / 2);
+    p.pos.x = -3;
+    foes.update(0.1);
+    if (move !== "quake") {
+      assert.equal(foes.warning.material.uniforms.yaw.value, Math.PI / 2);
+      assert.equal(foes.bossRig.root.rotation.y, Math.PI / 2);
+    }
+    foes.update(0.1);
+    if (move === "quake") assert.ok(p.hp < hp);
+    else {
+      for (let i = 0; i < 14; i++) foes.update(0.02);
+      assert.equal(p.hp, hp);
+      if (move === "charge") assert.ok(Math.abs(boss.pos.x - 3.92) < 1e-5);
+    }
+  }
+  assert.equal(game.rage, 3);
+});
+
+test("山贼直路不绕行，碰到石块才绕，三人从同侧分开并各自归位", t => {
+  const { game, p, foes } = arena(t);
+  const spawn = (x, z) => {
+    const e = foes.spawn("bandit", new Vector3(x, 0, z));
+    e.strafeT = 20;
+    e.cd = 0;
+    return e;
+  };
+  const walk = n => { for (let i = 0; i < n; i++) foes.update(1 / 60); };
+  const first = spawn(0, -6);
+  walk(42);
+  assert.equal(first.pos.x, 0);
+  assert.equal(first.blockedT, 0);
+  first.pos.copy(first.home);
+  game.scenes.collision.addCircle(0, -3, 0.8);
+  walk(40);
+  assert.ok(first.blockedT > 0 && first.pos.x === 0);
+  for (let i = 0; i < 26; i++) {
+    walk(1);
+    assert.ok(Math.hypot(first.pos.x, first.pos.z + 3) >= 1.3 - 1e-6);
+  }
+  assert.ok(Math.abs(first.pos.x) > 0.1);
+  walk(120);
+  assert.ok(first.pos.z > -2.5);
+  game.scenes.collision.clear();
+  foes.clear();
+  const group = [spawn(0, -4), spawn(0, -5.05), spawn(0, -6.1)];
+  walk(64);
+  const sides = group.map(e => e.pos.x);
+  assert.ok(Math.min(...sides) < -0.7 && Math.max(...sides) > 0.7, sides.join(","));
+  p.pos.set(0, 0, 20);
+  walk(230);
+  for (const e of group) assert.ok(!e.aggro && e.pos.distanceTo(e.home) <= 1.2);
+});
+
+test("收招末 150ms 只保存一次点按，单手剑两斩一刺；长按松开后不补刀", t => {
+  const { game, p, key, tick } = arena(t);
+  const sword = makeItem("sword", 0, 1);
+  equipItem(0, sword);
+  p.equip(0);
+  const frames = n => { for (let i = 0; i < n; i++) tick(); };
+  key("j");
+  assert.deepEqual([p.anim, p.animSide], ["slash", 1]);
+  frames(18);
+  key("j");
+  assert.equal(game.bufferedBasic, false);
+  for (const expected of ["slash", "thrust"]) {
+    frames(4);
+    key("j"); key("j"); key("j");
+    assert.equal(game.bufferedBasic, true);
+    frames(7);
+    assert.equal(p.anim, expected);
+    assert.equal(game.bufferedBasic, false);
+    frames(18);
+  }
+  frames(32);
+  assert.equal(game.attacks, 3);
+  game.leftDown = true;
+  frames(54);
+  game.leftDown = false;
+  frames(45);
+  assert.equal(game.attacks, 5);
+  for (const cancel of [() => { game.paused = true; game.paused = false; }, () => key("2")]) {
+    key("j"); frames(22); key("j");
+    assert.equal(game.bufferedBasic, true);
+    cancel();
+    assert.equal(game.bufferedBasic, false);
+    frames(36);
+  }
+});
+
+test("禅师二阶段横扫后留出闪避间隔，冲锋有独立预警", t => {
+  const { p, foes } = arena(t);
+  const boss = foes.spawnBoss(new Vector3(0, 0, -3), 1, "zen");
+  Object.assign(boss, { phase: 2, state: "windup", stateT: 0.01, bossMove: "sweep" });
+  foes.update(0.02);
+  const hp = p.hp;
+  for (let i = 0; i < 38; i++) foes.update(1 / 60);
+  assert.equal(boss.state, "recover");
+  for (let i = 0; i < 8; i++) foes.update(1 / 60);
+  assert.ok(boss.state === "windup" && boss.bossMove === "charge" && foes.warning.visible);
+  for (let i = 0; i < 21; i++) foes.update(1 / 60);
+  assert.ok(p.hp === hp && boss.state === "windup");
 });

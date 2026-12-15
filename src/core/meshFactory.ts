@@ -986,6 +986,20 @@ export function createArrowGeometry(): THREE.BufferGeometry {
   return b.build();
 }
 
+export function createTalismanGeometry(): THREE.BufferGeometry {
+  const b = new GeoBuilder();
+  b.add(new THREE.BoxGeometry(0.34, 0.022, 0.72), 0x3741ad);
+  for (const side of [-1, 1]) {
+    const y = 0.014 * side;
+    b.add(new THREE.BoxGeometry(0.27, 0.006, 0.045), 0xffd788, [0, y, 0.26]);
+    b.add(new THREE.BoxGeometry(0.034, 0.006, 0.44), 0xbffaff, [0, y, -0.05]);
+    for (const z of [-0.12, 0.04, 0.15]) {
+      b.add(new THREE.BoxGeometry(0.21, 0.006, 0.032), 0xbffaff, [0, y, z], [0, z * 2, 0]);
+    }
+  }
+  return b.build();
+}
+
 export function createShurikenGeometry(): THREE.BufferGeometry {
   const b = new GeoBuilder();
   for (let i = 0; i < 6; i++) {

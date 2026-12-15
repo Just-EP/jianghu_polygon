@@ -7,11 +7,24 @@ import { createStroke } from "./effects";
 import { activeWeapon, gameStore } from "./items";
 
 /** 单次伤害 = (兵器基础 × 强化 × 招式倍率 × 词缀加成) + 力量固定攻击 */
-const T = (game: Game, mul: number) => {
+const attackPower = (game: Game) => {
   const st = game.player.stats;
   const base = WEAPONS[game.weaponId].dmg * game.weaponAtkMul;
-  return (base * mul * (1 + st.atkMul) + st.flatAtk * mul) * game.dmgMul * rand(0.94, 1.06);
+  return (base * (1 + st.atkMul) + st.flatAtk) * game.dmgMul;
 };
+const rollDamage = (power: number, mul: number) => power * mul * rand(0.94, 1.06);
+const T = (game: Game, mul: number) => rollDamage(attackPower(game), mul);
+
+// 同一招的多段命中和位移共用打断标记；切回原兵器也不能续上旧招。
+function meleeAction(game: Game) {
+  const p = game.player;
+  const epoch = p.meleeEpoch;
+  const active = () => epoch === p.meleeEpoch && !p.dead && p.status.canAct;
+  const after = (delay: number, fn: () => void) => game.scheduler.after(delay, () => {
+    if (active()) fn();
+  });
+  return { active, after };
+}
 
 const arcOf = (game: Game) => 1 + game.player.stats.area;
 /** 全局近战射程系数（+20%），再叠加「山崩 / 长驱」词缀 */
@@ -159,7 +172,8 @@ function backstabTargets(game: Game, range: number, arc: number) {
 export function basicAttack(game: Game): boolean {
   const p = game.player;
   // 收招未结束时不出手 —— 返回 false，让调用方不要空转冷却
-  if (p.dead || p.anim === "thrust" || p.anim === "slam") return false;
+  if (p.dead || !p.status.canAct || p.dashing || p.anim === "thrust" || p.anim === "slam") return false;
+  const melee = meleeAction(game);
 
   const id = game.weaponId;
   const def = WEAPONS[id];
@@ -180,7 +194,7 @@ export function basicAttack(game: Game): boolean {
       const impact = dur * 0.42;
       p.startAnim("slash", dur * 0.92, game.comboSide, impact);
       game.comboSide *= -1;
-      p.scheduleMeleeHit(impact, () => {
+      melee.after(impact, () => {
         const range = def.range * rangeOf(game);
         hitSector(game, range, (150 * Math.PI) / 180, 1.05, { knock: 9, shake: 0.24, color: 0xd6e6ff, hitstop: 0.05, poise: 18 });
         game.effects.sweep(p.pos, p.facing, range, (150 * Math.PI) / 180, 0x39bfff, 0.32, 0.18);
@@ -197,7 +211,7 @@ export function basicAttack(game: Game): boolean {
         p.startAnim("thrust", dur * 1.05, 1, impact);
         game.comboIdx = 0;
         game.trailTimer = dur * 0.6;
-        p.scheduleMeleeHit(impact, () => {
+        melee.after(impact, () => {
           const len = 3.1 * rangeOf(game);
           hitRect(game, len, 0.55, 1.6, { knock: 5, color: 0xe8f2ff, shake: 0.14 });
           game.effects.sweep(p.pos, p.facing, len, 0.22, 0xe8f2ff, 0.2);
@@ -208,7 +222,7 @@ export function basicAttack(game: Game): boolean {
         const impact = dur * 0.4;
         p.startAnim("slash", dur * 0.92, side, impact);
         const arc = (100 * Math.PI) / 180;
-        p.scheduleMeleeHit(impact, () => {
+        melee.after(impact, () => {
           hitSector(game, def.range * rangeOf(game), arc, 0.82, { knock: 4, color: 0xe8f2ff });
           game.effects.sweep(p.pos, p.facing, def.range * rangeOf(game), arc, 0x48e7e2, 0.24, 0.29);
           game.audio.slash(0.9, 1.15);
@@ -223,7 +237,7 @@ export function basicAttack(game: Game): boolean {
       const impact = dur * 0.38;
       p.startAnim("slash", dur * 0.94, game.comboSide, impact);
       game.comboSide *= -1;
-      p.scheduleMeleeHit(impact, () => {
+      melee.after(impact, () => {
         const range = def.range * rangeOf(game);
         hitSector(game, range, (160 * Math.PI) / 180, 1.02, { knock: 7, color: 0xffe0c0, shake: 0.18 });
         game.effects.sweep(p.pos, p.facing, range, (160 * Math.PI) / 180, 0xff6029, 0.3, 0.18);
@@ -237,7 +251,7 @@ export function basicAttack(game: Game): boolean {
       const impact = dur * 0.32;
       p.startAnim("slash", dur * 0.85, game.comboSide, impact);
       game.comboSide *= -1;
-      p.scheduleMeleeHit(impact, () => {
+      melee.after(impact, () => {
         const arc = (100 * Math.PI) / 180;
         hitSector(game, def.range * rangeOf(game), arc, 0.88, { knock: 2, bleed: 1, color: 0xffe6b0 });
         game.effects.sweep(p.pos, p.facing, def.range * rangeOf(game), arc, 0xffa332, 0.2, 0.29);
@@ -253,7 +267,7 @@ export function basicAttack(game: Game): boolean {
       const impact = dur * 0.3;
       p.startAnim(rise ? "slam" : "thrust", dur * (rise ? 1.14 : 1.02), 1, impact);
       game.trailTimer = dur * 0.55;
-      p.scheduleMeleeHit(impact, () => {
+      melee.after(impact, () => {
         const len = def.range * rangeOf(game);
         hitRect(game, len, rise ? 0.56 : 0.42, rise ? 1.12 : 0.98, {
           knock: rise ? 3 : 5, color: 0xffd0a0,
@@ -285,7 +299,7 @@ export function basicAttack(game: Game): boolean {
       p.startAnim("swipe", dur, 1, impact);
       game.chainSwing = 0.32;
       game.trailTimer = dur * 0.8;
-      p.scheduleMeleeHit(impact, () => {
+      melee.after(impact, () => {
         const range = def.range * rangeOf(game);
         const dmg = T(game, 0.95);
         let n = 0;
@@ -338,7 +352,7 @@ export function basicAttack(game: Game): boolean {
         p.facing = Math.atan2(dir.x, dir.z);
         p.pos.addScaledVector(dir, Math.min(0.55, bd - 0.9 > 0 ? bd - 0.9 : 0));
       }
-      p.scheduleMeleeHit(impact, () => {
+      melee.after(impact, () => {
         const arc = (95 * Math.PI) / 180;
         hitSector(game, def.range * rangeOf(game), arc, 0.95, { knock: 3, color: 0xffe0a0, poise: 14 });
         game.effects.sweep(p.pos, p.facing, def.range, arc, 0xffd28a, 0.16);
@@ -354,7 +368,7 @@ export function basicAttack(game: Game): boolean {
       p.startAnim("swipe", dur * 0.85, game.comboSide, impact);
       game.comboSide *= -1;
       game.trailTimer = dur * 0.55;
-      p.scheduleMeleeHit(impact, () => {
+      melee.after(impact, () => {
         if (isAssassin && game.aimPoint) {
           const target = game.nearestEnemy(game.aimPoint, 7);
           if (target) {
@@ -406,7 +420,7 @@ export function releaseArrow(game: Game) {
   const t = clamp(p.drawT, 0, 1);
   p.drawing = false;
   p.drawT = 0;
-  if (p.dead) return;
+  if (p.dead || !p.status.canAct) return;
   p.facing = game.aimAngle;
   const speed = 24 + 34 * t;
   const mul = 0.75 + 1.25 * t;
@@ -433,7 +447,7 @@ export function castUltimate(game: Game): boolean {
   const p = game.player;
   const id = game.weaponId;
   const def = WEAPONS[id];
-  if (p.dead) return false;
+  if (p.dead || !p.status.canAct) return false;
   const aim = game.aimPoint;
   if (!aim && (id === "greatsword" || id === "bow" || id === "katana")) {
     game.toast("请指向地面");
@@ -447,6 +461,8 @@ export function castUltimate(game: Game): boolean {
     game.toast("真气不足");
     return false;
   }
+  const melee = meleeAction(game);
+  game.bufferedBasic = false;
   p.qi -= def.qi;
   game.ultCd = def.cd;
   p.invuln = Math.max(p.invuln, 0.28);
@@ -468,7 +484,7 @@ export function castUltimate(game: Game): boolean {
       const D = 0.62;
       p.leapTo(target, H, D);
       p.startAnim("slam", D + 0.3, 1, D);
-      game.scheduler.after(D, () => {
+      melee.after(D, () => {
         const radius = 3.5 * arcOf(game);
         hitCircle(game, target, radius, 2.6, {
           knock: 12, lift: 7, shake: 0.9, forceCrit: true, color: 0xffd166, hitstop: 0.1,
@@ -510,6 +526,7 @@ export function castUltimate(game: Game): boolean {
       mesh.rotation.y = p.facing;
       mesh.scale.setScalar(1.6);
       game.scene.add(mesh);
+      const power = attackPower(game), crit = game.critChance;
       const hits = new Set<number>();
       let life = 1.15;
       game.movers.push({
@@ -532,8 +549,8 @@ export function castUltimate(game: Game): boolean {
             if (hits.has(e.id)) continue;
             if (Math.hypot(e.pos.x - center.x, e.pos.z - center.z) < 1.6 + e.radius) {
               hits.add(e.id);
-              game.enemies.damage(e, T(game, 1.9), {
-                crit: Math.random() < game.critChance, knock: 6, knockDir: dir, color: 0x9fe8ff,
+              game.enemies.damage(e, rollDamage(power, 1.9), {
+                crit: Math.random() < crit, knock: 6, knockDir: dir, color: 0x9fe8ff,
               });
             }
           }
@@ -557,17 +574,18 @@ export function castUltimate(game: Game): boolean {
       game.movers.push({
         obj: p.rig.root,
         update: () => {
+          if (!melee.active()) return false;
           const k = Math.min(1, (game.time - started) / 0.13);
           p.pos.lerpVectors(start, end, k);
           if (Math.random() < 0.7) game.effects.afterimage(p.pos, p.facing, 0xc04851, 0.45);
           return k < 1;
         },
       });
-      game.scheduler.after(0.02, () => {
+      melee.after(0.02, () => {
         game.effects.slashLine(start, end, 0xff6a4a);
         game.audio.slash(1.7, 0.65);
       });
-      game.scheduler.after(0.2, () => {
+      melee.after(0.2, () => {
         hitSegment(game, start, end, 1.1, 2.4, { knock: 8, color: 0xff8f6a, forceCrit: false });
         game.effects.sweep(end, p.facing, 2.42, Math.PI * 1.32, 0xff3318, 0.32);
         game.effects.ring(end, 0.4, 3.0, 0xff6a4a, 0.5);
@@ -590,7 +608,7 @@ export function castUltimate(game: Game): boolean {
         }
       }
       targets.forEach((e, i) => {
-        game.scheduler.after(i * 0.1, () => {
+        melee.after(i * 0.1, () => {
           if (e.state === "dead") return;
           const behind = new THREE.Vector3(
             e.pos.x - Math.sin(e.yaw) * 1.2, 0,
@@ -610,7 +628,7 @@ export function castUltimate(game: Game): boolean {
           game.audio.slash(0.8, 1.5);
         });
       });
-      game.scheduler.after(Math.max(0.2, targets.length * 0.1 + 0.08), () => {
+      melee.after(Math.max(0.2, targets.length * 0.1 + 0.08), () => {
         p.pos.copy(origin);
         game.effects.ring(origin, 0.3, 2.2, 0xffd28a, 0.45);
       });
@@ -621,7 +639,7 @@ export function castUltimate(game: Game): boolean {
     case "spear": {
       p.startAnim("swipe", 0.7, 1);
       const spear = p.weapon;
-      game.scheduler.after(0.12, () => {
+      melee.after(0.12, () => {
         hitCircle(game, p.pos, 3.2 * arcOf(game), 1.15, { knock: 9, pushOut: 3.6, color: 0xffb0a0, stun: 0.5, poise: 24 });
         for (let i = 0; i < 3; i++) {
           game.effects.sweep(p.pos, p.facing + i * TAU / 3, 3.2 * arcOf(game), 2.02, 0xff5630, 0.33);
@@ -630,7 +648,7 @@ export function castUltimate(game: Game): boolean {
         game.audio.slash(1.3, 0.9);
         game.screenShake(0.4);
       });
-      game.scheduler.after(0.34, () => {
+      melee.after(0.34, () => {
         if (spear && spear === p.weapon) spear.group.visible = false;
         const from = game.handPos();
         game.projectiles.spawnSpear(from, p.dir, 44, T(game, 2.5), (e) => {
@@ -649,6 +667,7 @@ export function castUltimate(game: Game): boolean {
     /* ---------------- 6. 漫天箭雨 ---------------- */
     case "bow": {
       const center = aim!.clone();
+      const power = attackPower(game), crit = game.critChance;
       const radius = 4 * arcOf(game);
       center.y = game.scenes.groundAt(center.x, center.z);
       game.effects.ring(center, radius * 0.35, radius, 0xffcf87, 0.9);
@@ -711,10 +730,10 @@ export function castUltimate(game: Game): boolean {
               continue;
             }
             falling.splice(i, 1);
-            const dmg = T(game, 0.85);
+            const dmg = rollDamage(power, 0.85);
             for (const e of game.enemies.alive()) {
               if (Math.hypot(e.pos.x - at.x, e.pos.z - at.z) < 1.1 + e.radius) {
-                game.enemies.damage(e, dmg, { crit: Math.random() < game.critChance, knock: 3, color: 0xffe6b0 });
+                game.enemies.damage(e, dmg, { crit: Math.random() < crit, knock: 3, color: 0xffe6b0 });
               }
             }
             game.effects.ring(at, 0.2, 1.2, 0xffe6b0, 0.28);
@@ -744,6 +763,7 @@ export function castUltimate(game: Game): boolean {
       game.movers.push({
         obj: game.clawHead,
         update: (dt) => {
+          if (!melee.active()) return false;
           if (state === "fly") {
             const step = 34 * dt;
             clawPos.addScaledVector(dir, step);
@@ -767,13 +787,14 @@ export function castUltimate(game: Game): boolean {
                 game.movers.push({
                   obj: p.rig.root,
                   update: () => {
+                    if (!melee.active()) return false;
                     const k = Math.min(1, (game.time - k0) / 0.18);
                     p.pos.lerpVectors(startP, dest, k);
                     if (k >= 1) return false;
                     return true;
                   },
                 });
-                game.scheduler.after(0.22, () => {
+                melee.after(0.22, () => {
                   hitCircle(game, p.pos, 3.4 * arcOf(game), 2.0, { knock: 10, lift: 3, forceCrit: true, color: 0xffd166, shake: 0.5 });
                   game.effects.ring(p.pos, 0.5, 3.4, 0xffd166, 0.5);
                   game.effects.spark(p.pos.clone().setY(1.0), 20, 0xffd166, 7);
@@ -868,6 +889,7 @@ export function castUltimate(game: Game): boolean {
       game.movers.push({
         obj: p.rig.root,
         update: () => {
+          if (!melee.active()) return false;
           const k = Math.min(1, (game.time - k0) / 0.14);
           p.pos.lerpVectors(start, dest, k);
           if (Math.random() < 0.5) game.effects.afterimage(p.pos.clone(), p.facing, 0x5a4a3a, 0.3);
@@ -875,7 +897,7 @@ export function castUltimate(game: Game): boolean {
           return true;
         },
       });
-      game.scheduler.after(0.16, () => {
+      melee.after(0.16, () => {
         const dmg = T(game, 2.2);
         const dx = Math.sin(p.facing), dz = Math.cos(p.facing);
         const hits: Enemy[] = [];
@@ -937,6 +959,7 @@ export function castUltimate(game: Game): boolean {
  *  易武技（Tab）
  * ===================================================================== */
 export function swapWeapon(game: Game) {
+  if (!game.player.status.canAct || game.player.dead) return;
   const st = gameStore.getState();
   const next = (st.active === 0 ? 1 : 0) as 0 | 1;
   if (!st.slots[next]) {

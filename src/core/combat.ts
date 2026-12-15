@@ -1,9 +1,9 @@
 import * as THREE from "three";
 import type { Game } from "./game";
 import { C } from "./palette";
-import { clamp, rand, TAU } from "./mathx";
+import { clamp, pointToSegmentDist, rand, TAU } from "./mathx";
 import { modelYaw, poseEnemy, strideAt } from "./enemyMotion";
-import { createMinionRig, createBoss, type MinionKind, type EnemyRig, type BossRig } from "./meshFactory";
+import { createMinionRig, createBoss, createTalismanGeometry, type MinionKind, type EnemyRig, type BossRig } from "./meshFactory";
 import type { ZoneDef } from "./scene";
 import { loadWolf, playWolf, type WolfAnim, type WolfProto, type WolfUnit } from "./wolfModel";
 import { StatusManager, type StatusType } from "./status";
@@ -18,13 +18,14 @@ export type BossMove = "quake" | "sweep" | "charge" | "sonic";
 // 几何范围同时供预警和命中判定使用。冲锋沿 0.28 秒的轨迹扫出胶囊。
 const quakeRadius = 5, sweepRadius = 4.9, sweepAngle = Math.PI * 1.1, sonicRadius = 12;
 const chargeRadius = 2.2, chargeSpeed = 14, attackTime = 0.28;
+const directionLock = 0.2;
 const sonicDelay = 0.55, minionAttack = 0.2, pounceTime = 0.26;
 const windup = { charge: 0.62, quake: 1.05, sweep: 1.05, sonic: 1.2 };
 
 function createWarning() {
   const mat = new THREE.ShaderMaterial({
     uniforms: {
-      radius: { value: 1 }, reach: { value: 0 }, angle: { value: 0 }, yaw: { value: 0 }, progress: { value: 0 },
+      radius: { value: 1 }, reach: { value: 0 }, angle: { value: 0 }, yaw: { value: 0 }, progress: { value: 0 }, locked: { value: 0 },
     },
     transparent: true, depthWrite: false,
     vertexShader: `
@@ -37,7 +38,7 @@ function createWarning() {
       }`,
     fragmentShader: `
       varying vec2 ground;
-      uniform float radius, reach, angle, progress;
+      uniform float radius, reach, angle, progress, locked;
       void main() {
         vec2 p = ground;
         p.y -= clamp(p.y, 0., reach);
@@ -51,7 +52,10 @@ function createWarning() {
         float front = 1. - smoothstep(.02,.14,abs(r-radius*progress));
         float fill = .14 + progress*.15 + .1*step(r, radius*progress);
         float ink = rim + .68*marks + .79*front;
-        gl_FragColor = vec4(mix(vec3(1.,.035,.018),vec3(3.,.79,.16),ink*.64), min(.96,fill+ink));
+        // 锁向时橙红虚线合成金色实线，圆形预警保持原样。
+        float fixedRim = locked * (1. - smoothstep(.12,.17,edge));
+        vec3 tint = mix(vec3(1.,.035,.018), vec3(3.,.79,.16), ink*.64);
+        gl_FragColor = vec4(mix(tint, vec3(2.6,1.85,.52),fixedRim), min(.96,fill+ink+fixedRim));
       }`,
   });
   const mesh = new THREE.Mesh(new THREE.PlaneGeometry(2 * sonicRadius, 2 * sonicRadius, 80, 80), mat);
@@ -95,8 +99,10 @@ export interface Enemy {
   /** 被地形卡住的累计时间与脱困绕行方向 */
   blockedT: number;
   tangent: number;
-  /** 本帧期望位移（用于判断是否被地形顶住） */
-  wantMove: number;
+  /** 在碰撞解算前保留本帧期望位移。 */
+  stepX: number;
+  stepZ: number;
+  flank: number;
   stride: ReturnType<typeof strideAt>;
   /** 状态异常 */
   status: StatusManager;
@@ -191,10 +197,10 @@ const KIND_STATS: Record<MinionKind, {
 };
 
 /** 远程类小怪 */
-const isRanged = (k: MinionKind) => k === "archer" || k === "crossbow" || k === "taoist";
+const isRanged = (k: EnemyKind) => k === "archer" || k === "crossbow" || k === "taoist";
 
 function minionWindup(e: Enemy) {
-  return isRanged(e.kind as MinionKind) ? 0.62 : e.elite ? 0.56 : 0.46;
+  return isRanged(e.kind) ? 0.62 : e.elite ? 0.56 : 0.46;
 }
 
 /** 脱战记忆：玩家跑出索敌圈后仍会继续追这么久 */
@@ -226,7 +232,7 @@ export class EnemyManager {
   private wolfProto: WolfProto | null = null;
   private wolfUnits = new Map<number, WolfUnit>();
 
-  constructor(game: Game) {
+  constructor(game: Game, wolf: Promise<WolfProto> | null = loadWolf()) {
     this.game = game;
     const caps: Record<string, number> = {
       bandit: 56, wolf: 56, archer: 40, elite: 12, brigand: 40, crossbow: 28, judge: 4,
@@ -253,12 +259,10 @@ export class EnemyManager {
     }
 
     // 异步载入恶狼模型；失败则继续用程序化低模狼
-    loadWolf()
-      .then((proto) => {
-        this.wolfProto = proto;
-        for (const e of this.list) if (e.kind === "wolf") this.ensureWolf(e);
-      })
-      .catch((err) => console.warn("[wolf] 模型加载失败，回退程序化低模", err));
+    wolf?.then((proto) => {
+      this.wolfProto = proto;
+      for (const e of this.list) if (e.kind === "wolf") this.ensureWolf(e);
+    }).catch((err) => console.warn("[wolf] 模型加载失败，回退程序化低模", err));
 
     game.scene.add(this.warning);
   }
@@ -281,6 +285,7 @@ export class EnemyManager {
     u.reach.value = move === "charge" ? chargeSpeed * attackTime : 0;
     u.angle.value = move === "sweep" ? sweepAngle / 2 : 0;
     u.progress.value = wind;
+    u.locked.value = (move === "sweep" || move === "charge") && e.stateT <= directionLock ? 1 : 0;
   }
 
   /* ---------------- 狼模型 ---------------- */
@@ -386,7 +391,7 @@ export class EnemyManager {
       strafeT: rand(0.8, 2.2),
       blockedT: 0,
       tangent: Math.random() < 0.5 ? -1 : 1,
-      wantMove: 0, stride: strideAt(pos.x, pos.z),
+      stepX: 0, stepZ: 0, flank: 0, stride: strideAt(pos.x, pos.z),
       status: new StatusManager(),
       poise: st.poise ?? 0,
       maxPoise: st.poise ?? 0,
@@ -445,7 +450,7 @@ export class EnemyManager {
       strafeT: 2,
       blockedT: 0,
       tangent: 1,
-      wantMove: 0, stride: strideAt(pos.x, pos.z),
+      stepX: 0, stepZ: 0, flank: 0, stride: strideAt(pos.x, pos.z),
       status: new StatusManager(),
       poise: 220,
       maxPoise: 220,
@@ -860,14 +865,14 @@ export class EnemyManager {
   private taoistSeal(e: Enemy) {
     const p = this.game.player;
     const at = p.pos.clone();
-    this.game.effects.ring(at, 0.6, 3.0, 0xff3a22, 1.0);
+    this.game.effects.seal(at, 3.0, 0x9271ff, 1.1);
+    this.game.effects.ring(at, 3, 3, 0xff3a22, 1.1);
     this.game.scheduler.after(0.95, () => {
       this.game.effects.ring(at, 0.4, 3.0, 0x8a6aff, 0.5);
-      this.game.effects.spark(at.clone().setY(0.25), 18, 0x9a7aff, 7, 0.9);
+      this.game.effects.spark(at.clone().setY(at.y + 0.25), 18, 0x9a7aff, 7, 0.9);
       this.game.audio.slash(0.35, 2.2);
       if (Math.hypot(p.pos.x - at.x, p.pos.z - at.z) < 3.0 && !p.dead) {
-        this.game.hurtPlayer(e.dmg * 0.8, at);
-        p.status.apply("SLOW", { dur: 2.0 });
+        this.game.hurtPlayer(e.dmg * 0.8, at, { slow: 2.0 });
       }
     });
   }
@@ -884,6 +889,7 @@ export class EnemyManager {
     // 把敌兵同步进碰撞世界，供玩家推挤（圆形身体）
     col.dynamic.length = 0;
     for (const e of alive) {
+      e.stepX = e.stepZ = e.flank = 0;
       if (e.state === "dead" || e.boss || e.dummy || e.y > 0.4) continue;
       col.dynamic.push({ x: e.pos.x, z: e.pos.z, r: e.radius });
     }
@@ -891,13 +897,24 @@ export class EnemyManager {
     // 分离（避免叠成一层）
     for (let i = 0; i < alive.length; i++) {
       const a = alive[i];
-      if (a.boss) continue;
+      if (a.boss || a.dummy || a.state === "dead") continue;
       for (let j = i + 1; j < alive.length; j++) {
         const b = alive[j];
-        if (b.boss) continue;
+        if (b.boss || b.dummy || b.state === "dead") continue;
         const dx = b.pos.x - a.pos.x, dz = b.pos.z - a.pos.z;
         const d2 = dx * dx + dz * dz;
         const r = a.radius + b.radius;
+        // 同一侧相邻的近战兵向两翼让路。正好排成一线时以固定顺序分边。
+        if (d2 < 9 && a.aggro && b.aggro && !isRanged(a.kind) && !isRanged(b.kind)) {
+          const ax = p.pos.x - a.pos.x, az = p.pos.z - a.pos.z;
+          const bx = p.pos.x - b.pos.x, bz = p.pos.z - b.pos.z;
+          const cross = ax * bz - az * bx, dot = ax * bx + az * bz;
+          if (dot > 0 && Math.abs(cross) < dot * 0.85) {
+            const side = (cross < 0 ? -1 : 1) * (1 - Math.abs(cross) / (dot * 0.85));
+            a.flank += side;
+            b.flank -= side;
+          }
+        }
         if (d2 < r * r && d2 > 1e-5) {
           const d = Math.sqrt(d2);
           const push = (r - d) * 0.5;
@@ -1005,7 +1022,13 @@ export class EnemyManager {
         if (e.stateT <= 0) {
           e.state = "attack";
           e.stateT = e.kind === "wolf" ? pounceTime : minionAttack;
-          if (isRanged(e.kind as MinionKind)) {
+          if (e.kind === "taoist") {
+            const from = e.pos.clone().setY(this.game.scenes.groundAt(e.pos.x, e.pos.z) + 1.18);
+            this.game.projectiles.spawnTalisman(from, e.yaw, e.dmg);
+            this.taoistSeal(e);
+            this.game.audio.slash(0.4, 2.0);
+            e.cd = rand(2.2, 2.9);
+          } else if (e.kind === "archer" || e.kind === "crossbow") {
             const speed = e.kind === "crossbow" ? 22 : 16;
             this.game.projectiles.spawnArrow(
               e.pos.clone().setY(1.15), new THREE.Vector3(Math.sin(e.yaw), 0, Math.cos(e.yaw)),
@@ -1013,16 +1036,6 @@ export class EnemyManager {
             );
             this.game.audio.slash(0.5, e.kind === "crossbow" ? 1.8 : 1.5);
             e.cd = e.kind === "crossbow" ? rand(1.7, 2.3) : rand(1.45, 2.0);
-          } else if (e.kind === "taoist") {
-            // 幽蓝符箓 + 脚下法阵
-            this.game.projectiles.spawnArrow(
-              e.pos.clone().setY(1.18),
-              new THREE.Vector3(Math.sin(e.yaw), 0, Math.cos(e.yaw)),
-              15, e.dmg, "enemy", 0, undefined, { slow: 1.4 }
-            );
-            this.taoistSeal(e);
-            this.game.audio.slash(0.4, 2.0);
-            e.cd = rand(2.2, 2.9);
           } else if (e.kind === "monk") {
             // 执棍横扫：范围大
             if (dist < e.atkRange + 1.0) this.game.hurtPlayer(e.dmg, e.pos);
@@ -1035,12 +1048,7 @@ export class EnemyManager {
             this.game.effects.spark(e.pos.clone().setY(0.2), 20, 0xffd88a, 8, 0.9, 1.4);
             this.game.screenShake(0.55);
             this.game.audio.ultimate("blast");
-            if (dist < 3.5) {
-              this.game.hurtPlayer(e.dmg * 1.2, e.pos);
-              this.game.player.status.apply("STUN", { dur: 0.85, ignoreGuard: true });
-              const away = new THREE.Vector3(dx, 0, dz).normalize();
-              this.game.player.status.apply("KNOCKBACK", { dur: 0.3, dir: away, force: 10 });
-            }
+            if (dist < 3.5) this.game.hurtPlayer(e.dmg * 1.2, e.pos, { stun: 0.85, knock: 10 });
             e.cd = rand(2.2, 2.9);
           } else if (e.kind === "judge") {
             // 铁面判官：范围震地（起手时已给红色预警圈）
@@ -1049,11 +1057,7 @@ export class EnemyManager {
             this.game.effects.spark(e.pos.clone().setY(0.2), 26, 0xffb35a, 9, 0.9, 1.6);
             this.game.screenShake(0.8);
             this.game.audio.ultimate("blast");
-            if (dist < R) {
-              this.game.hurtPlayer(e.dmg * 1.25, e.pos);
-              const away = new THREE.Vector3(dx, 0, dz).normalize();
-              this.game.player.status.apply("KNOCKBACK", { dur: 0.4, dir: away, force: 14 });
-            }
+            if (dist < R) this.game.hurtPlayer(e.dmg * 1.25, e.pos, { knock: 14 });
             e.cd = rand(2.6, 3.4);
           } else if (e.kind === "wolf") {
             e.lungeDir = new THREE.Vector3(dx, 0, dz).normalize();
@@ -1062,14 +1066,7 @@ export class EnemyManager {
           } else {
             // 近战挥击
             if (dist < e.atkRange + 0.9) {
-              this.game.hurtPlayer(e.dmg, e.pos);
-              if (e.elite || e.boss) {
-                // 精英贴身一击附带短控
-                const away = new THREE.Vector3(-dx, 0, -dz).normalize();
-                this.game.player.status.apply("STUN", { dur: 0.45, ignoreGuard: true });
-                this.game.player.status.apply("KNOCKBACK", { dur: 0.3, dir: away, force: 8 });
-                void away;
-              }
+              this.game.hurtPlayer(e.dmg, e.pos, e.elite ? { stun: 0.45, knock: 8 } : undefined);
             }
             this.game.effects.sweep(e.pos, e.yaw, e.atkRange + 0.4, Math.PI * 0.7, 0x8f2f37, 0.22);
             this.game.audio.slash(0.5, 0.9);
@@ -1116,7 +1113,7 @@ export class EnemyManager {
       let move = 0;        // 1 前压 / -1 后撤
       let strafe = 0;      // ±1 侧向绕圈
       if (e.aggro) {
-        if (isRanged(e.kind as MinionKind)) {
+        if (isRanged(e.kind)) {
           // 弩手被贴近会后跳拉开距离
           if (e.kind === "crossbow" && dist < 4.2 && e.cd <= 0 && e.y <= 0.05) {
             const away = new THREE.Vector3(-dx, 0, -dz).normalize();
@@ -1135,8 +1132,10 @@ export class EnemyManager {
             e.state = "windup"; e.stateT = minionWindup(e);
           }
         } else {
-          if (dist > e.atkRange * 0.9) move = 1;
-          else if (e.cd > 0.18) strafe = e.strafe; // 冷却中绕圈找角度，而不是站着挨打
+          if (dist > e.atkRange * 0.9) {
+            move = 1;
+            strafe = clamp(e.flank * 1.8, -1.2, 1.2);
+          } else if (e.cd > 0.18) strafe = e.strafe; // 冷却中绕圈找角度，而不是站着挨打
           if (e.cd <= 0 && dist < e.atkRange + 0.5) {
             e.state = "windup"; e.stateT = minionWindup(e);
           }
@@ -1170,20 +1169,17 @@ export class EnemyManager {
         e.strafeT = rand(1.1, 2.4);
         if (Math.random() < 0.55) e.strafe = -e.strafe;
       }
-      if (e.blockedT > 0.28 && dist > 0.001) {
-        const k = Math.min(1, e.blockedT);
-        dirX += (-dz / dist) * e.tangent * 1.5 * k;
-        dirZ += (dx / dist) * e.tangent * 1.5 * k;
+      if (e.blockedT > 0.28) {
+        const x = dirX;
+        dirX -= dirZ * e.tangent * 1.5;
+        dirZ += x * e.tangent * 1.5;
       }
 
       const len = Math.hypot(dirX, dirZ);
-      if (len > 0.001 && !p.dead) {
-        const sp = e.speed * (e.aggro ? 1 : 0.62) * e.status.speedMul;
-        e.wantMove = sp * dt;
-        e.pos.x += (dirX / len) * sp * dt;
-        e.pos.z += (dirZ / len) * sp * dt;
-      } else {
-        e.wantMove = 0;
+      if (len > 0.001) {
+        const step = e.speed * (e.aggro ? 1 : 0.62) * e.status.speedMul * dt / len;
+        e.stepX = dirX * step;
+        e.stepZ = dirZ * step;
       }
       // 与玩家不重叠
       if (dist < p.radius + e.radius && dist > 0.001) {
@@ -1198,16 +1194,19 @@ export class EnemyManager {
     for (const e of alive) {
       if (e.state === "dead" || e.boss || e.y > 0.35) continue;
       const px = e.pos.x, pz = e.pos.z;
-      const want = e.wantMove;
-      e.wantMove = 0;
-      col.resolve(e.pos, e.radius, false);
-      const moved = Math.hypot(e.pos.x - px, e.pos.z - pz);
-      // 想走却几乎没挪动 → 判定被地形卡住，下一帧转切线绕行
-      if (want > 0 && moved < want * 0.35) {
+      e.pos.x += e.stepX;
+      e.pos.z += e.stepZ;
+      const collided = col.resolve(e.pos, e.radius, false);
+      const wantSq = e.stepX ** 2 + e.stepZ ** 2;
+      const progress = (e.pos.x - px) * e.stepX + (e.pos.z - pz) * e.stepZ;
+      if (collided && wantSq > 0 && progress < wantSq * 0.35) {
         e.blockedT = Math.min(1.6, e.blockedT + dt);
         if (e.blockedT > 0.9 && Math.random() < dt * 1.2) {
           e.tangent = -e.tangent;               // 死胡同就换个方向绕
         }
+      } else if (collided && e.blockedT > 0.28 && wantSq > 0) {
+        // 贴着障碍顺利侧行时保持绕行，不在直追和侧步之间抖动。
+        e.blockedT = 0.3;
       } else {
         e.blockedT = Math.max(0, e.blockedT - dt * 3);
       }
@@ -1250,7 +1249,10 @@ export class EnemyManager {
     const dx = p.pos.x - e.pos.x, dz = p.pos.z - e.pos.z;
     const dist = Math.hypot(dx, dz);
     if (e.state !== "attack") e.lungeDir = undefined;
-    if (!e.lungeDir) e.yaw = Math.atan2(dx, dz);
+    // 预警最后一段锁向，直至收招都用同一个 yaw。
+    const locked = (e.bossMove === "sweep" || e.bossMove === "charge") &&
+      (e.state === "attack" || (e.state === "windup" && e.stateT <= directionLock));
+    if (!locked) e.yaw = Math.atan2(dx, dz);
     e.pos.y = this.game.scenes.groundAt(e.pos.x, e.pos.z);
     e.vel.multiplyScalar(Math.exp(-6 * dt));
     e.cd -= dt;
@@ -1293,12 +1295,8 @@ export class EnemyManager {
             if (this.boss !== e || e.state === "dead") return;
             this.game.effects.ring(origin, 0.5, sonicRadius, 0xffcf87, 0.7);
             this.game.effects.spark(origin.clone().setY(origin.y + 1.4), 30, 0xffcf87, 8, 1.0, 1.5);
-            const away = pp.pos.clone().sub(origin).setY(0);
-            if (away.length() < sonicRadius) {
-              this.game.hurtPlayer(dmg * 1.1, origin);
-              if (away.lengthSq() > 1e-4) {
-                pp.status.apply("KNOCKBACK", { dur: 0.4, dir: away.normalize(), force: 12 });
-              }
+            if (Math.hypot(pp.pos.x - origin.x, pp.pos.z - origin.z) < sonicRadius) {
+              this.game.hurtPlayer(dmg * 1.1, origin, { knock: 12 });
             }
           });
           e.cd = 5.8;
@@ -1321,7 +1319,7 @@ export class EnemyManager {
           e.cd = 1.9;
         } else {
           // 冲锋
-          e.lungeDir = new THREE.Vector3(dx, 0, dz).normalize();
+          e.lungeDir = new THREE.Vector3(Math.sin(e.yaw), 0, Math.cos(e.yaw));
           e.cd = 2.6;
         }
       }
@@ -1329,13 +1327,29 @@ export class EnemyManager {
     }
     if (e.state === "attack") {
       if (e.lungeDir) {
+        const start = e.pos.clone();
         e.pos.addScaledVector(e.lungeDir, chargeSpeed * Math.min(dt, e.stateT + dt));
-        if (Math.min(dist, Math.hypot(e.pos.x - p.pos.x, e.pos.z - p.pos.z)) < chargeRadius) {
-          this.game.hurtPlayer(e.dmg * 1.1, e.pos);
-          e.lungeDir = undefined;
-        }
+        if (pointToSegmentDist(p.pos, start, e.pos) < chargeRadius &&
+            this.game.hurtPlayer(e.dmg * 1.1, e.pos)) e.lungeDir = undefined;
       }
-      if (e.stateT <= 0) { e.state = "chase"; e.lungeDir = undefined; }
+      if (e.stateT <= 0) {
+        e.lungeDir = undefined;
+        if (zen && e.phase === 2 && e.bossMove === "sweep") {
+          // 横扫 → 收势 → 完整冲锋预警。两次判定相隔至少 1.3 秒。
+          e.state = "recover";
+          e.stateT = 0.42;
+        } else e.state = "chase";
+      }
+      return;
+    }
+    if (e.state === "recover") {
+      if (e.stateT <= 0) {
+        if (e.aggro && !p.dead && dist <= chargeSpeed * attackTime + chargeRadius) {
+          e.bossMove = "charge";
+          e.state = "windup";
+          e.stateT = windup.charge;
+        } else e.state = "chase";
+      }
       return;
     }
 
@@ -1412,7 +1426,7 @@ export class EnemyManager {
 /* =======================================================================
  *  弹道系统（全部实例化）
  * ===================================================================== */
-type ProjKind = "arrow" | "shuriken" | "orb" | "spear";
+type ProjKind = "arrow" | "talisman" | "shuriken" | "orb" | "spear";
 
 interface Projectile {
   kind: ProjKind;
@@ -1458,6 +1472,7 @@ export class ProjectileSystem {
     };
     this.pools = {
       arrow: mk(arrowGeo, 72, 0xe8e2d2),
+      talisman: mk(createTalismanGeometry(), 32, 0xffffff),
       shuriken: mk(shurikenGeo, 64, 0xd6dde3),
       orb: mk(new THREE.IcosahedronGeometry(0.18, 0), 32, 0xffd28a, true),
       spear: mk(new THREE.ConeGeometry(0.14, 1.18, 4), 8, 0xff9b69, true),
@@ -1495,6 +1510,14 @@ export class ProjectileSystem {
       kind: "arrow", pos, vel: dir.clone().normalize().multiplyScalar(speed),
       life: 2.4, radius: 0.24, dmg, owner, pierce, gravity: 0, spin: 0,
       color: new THREE.Color(owner === "enemy" ? 0xff513b : 0xffcd67).multiplyScalar(1.95), onHit, extra,
+    });
+  }
+
+  spawnTalisman(pos: THREE.Vector3, yaw: number, dmg: number) {
+    return this.add("talisman", {
+      kind: "talisman", pos, vel: new THREE.Vector3(Math.sin(yaw), 0, Math.cos(yaw)).multiplyScalar(15),
+      life: 2.4, radius: 0.24, dmg, owner: "enemy", pierce: 0, gravity: 0, spin: 0,
+      color: new THREE.Color(0x8664ff).multiplyScalar(2.5), extra: { slow: 1.4 },
     });
   }
 
@@ -1546,7 +1569,7 @@ export class ProjectileSystem {
           if (p.owner === "enemy") {
             const pl = this.game.player;
             if (Math.hypot(p.pos.x - pl.pos.x, p.pos.z - pl.pos.z) < pl.radius + p.radius && !pl.dead) {
-              this.game.hurtPlayer(p.dmg, p.pos);
+              this.game.hurtPlayer(p.dmg, p.pos, p.extra);
               dead = true;
             }
           } else {
@@ -1569,7 +1592,7 @@ export class ProjectileSystem {
           }
         }
         if (p.pos.y < this.game.scenes.groundAt(p.pos.x, p.pos.z) + 0.1) {
-          if (p.kind === "arrow" || p.kind === "shuriken") {
+          if (p.kind === "arrow" || p.kind === "shuriken" || p.kind === "talisman") {
             this.game.effects.spark(p.pos, 4, 0xbfb8a6, 3);
             dead = true;
           }
@@ -1593,7 +1616,8 @@ export class ProjectileSystem {
         d.updateMatrix();
         this.tails.setMatrixAt(tailIndex, d.matrix);
         this.tails.setColorAt(tailIndex++, p.color);
-        if (k === "shuriken") d.rotation.set(0.32, p.life * p.spin, 0);
+        if (k === "talisman") d.rotation.x += 0.48;
+        else if (k === "shuriken") d.rotation.set(0.32, p.life * p.spin, 0);
         else if (k === "spear") d.rotation.x += Math.PI / 2;
         else if (k === "orb") d.rotation.set(p.life * 6, p.life * 8, 0);
         d.scale.setScalar(1);

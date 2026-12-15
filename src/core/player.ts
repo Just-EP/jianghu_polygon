@@ -69,6 +69,7 @@ export class Player {
 
   dead = false;
   invuln = 0;
+  private hitProtection = 0;
   hurtT = 99;
 
   // 轻功
@@ -87,7 +88,7 @@ export class Player {
   animSide = 1;
   jumpY = 0;
   private guard = 0;
-  private pendingMeleeHit: (() => void) | null = null;
+  meleeEpoch = 0;
   private impactPhase = 0.35;
   private stepPhase = 0;
   private stepZ = 0;
@@ -176,20 +177,10 @@ export class Player {
     this.weapons[prevSlot] = this.offhand = null;
 
     const id: WeaponId = item?.weaponId ?? "greatsword";
-    this.guard = 0;
-    this.pendingMeleeHit = null;
-    if (!this.leap) {
-      this.anim = "none";
-      this.animT = 0;
-    }
-    this.game.leftDown = false;
-    this.game.comboIdx = this.game.comboTimer = this.game.chainSwing = 0;
+    this.interruptAttack();
+    this.game.comboIdx = this.game.comboTimer = 0;
     this.game.comboSide = 1;
-    this.game.trailTimer = 0;
-    this.game.trail.clear();
     this.game.trail.color.set(WEAPONS[id].accent);
-    this.drawing = false;
-    this.drawT = 0;
     const mount = (leftHand: boolean) => {
       const model = createWeapon(id, { leftHand });
       const grip = GRIP[id];
@@ -269,17 +260,17 @@ export class Player {
    * 位移：power = 1 普通轻功闪避；power = 2 掠影步（耗真气更多、更远、无敌更久 + 移速加成）
    */
   tryDash(dir: THREE.Vector3, power = 1) {
-    if (this.dashCd > 0 || this.dead) return false;
+    if (this.dashCd > 0 || this.dead || !this.status.canAct) return false;
     const qiCost = power > 1 ? 22 : 8;
     if (this.qi < qiCost) return false;
     this.dashing = power > 1 ? 0.32 : 0.17;
     this.dashSpeed = power > 1 ? 24 : 30;
     this.dashCd = power > 1 ? 3.2 : 1.05;
-    this.invuln = power > 1 ? 0.55 : 0.34;
+    this.invuln = Math.max(this.invuln, power > 1 ? 0.55 : 0.34);
     this.qi -= qiCost;
     this.dashDir.copy(dir.lengthSq() > 0.01 ? dir.clone().normalize() : this.dir);
     this.afterT = 0;
-    this.anim = "none";
+    this.interruptAttack();
     this.game.audio.dash();
     this.game.effects.ring(this.pos, 0.4, power > 1 ? 2.8 : 1.9, power > 1 ? 0x9ad0ff : 0xdfe8e4, 0.45);
     if (power > 1) {
@@ -291,14 +282,18 @@ export class Player {
     return true;
   }
 
-  // 只撤销尚未命中的近战普攻，已经离手的箭和持续技能不受换兵影响。
-  scheduleMeleeHit(delay: number, hit: () => void) {
-    this.pendingMeleeHit = hit;
-    this.game.scheduler.after(delay, () => {
-      if (this.pendingMeleeHit !== hit) return;
-      this.pendingMeleeHit = null;
-      hit();
-    });
+  /** 只作废还依赖本次动作的回调，离手的弹道和已落地的法阵独立运行。 */
+  interruptAttack() {
+    this.meleeEpoch++;
+    this.guard = this.animT = this.jumpY = this.drawT = 0;
+    this.leap = null;
+    this.anim = "none";
+    this.drawing = false;
+    this.game.leftDown = this.game.bufferedBasic = false;
+    this.game.snowArmed = false;
+    this.game.trailTimer = this.game.chainSwing = this.game.clawGrappleT = 0;
+    this.game.clawVisible = false;
+    this.game.trail.clear();
   }
 
   startAnim(kind: AnimKind, dur: number, side = 1, impact = dur * 0.35) {
@@ -331,11 +326,11 @@ export class Player {
   }
 
   takeDamage(amount: number, from?: THREE.Vector3) {
-    if (this.dead || this.invuln > 0) return;
+    if (this.dead || this.invuln > 0 || this.hitProtection > 0) return false;
     const def = this.stats.defense;
     const dmg = Math.max(1, Math.round(amount * (20 / (20 + def))));
     this.hp -= dmg;
-    this.invuln = 0.55;
+    this.hitProtection = 0.55;
     this.hurtT = 0;
     this.rig.flashHit();
     this.game.audio.hurt();
@@ -351,6 +346,7 @@ export class Player {
       this.dead = true;
       this.game.onPlayerDeath();
     }
+    return true;
   }
 
   /** 流血等持续伤害（不吃无敌帧） */
@@ -426,10 +422,12 @@ export class Player {
     this.dashCd = Math.max(0, this.dashCd - dt);
     this.boostT = Math.max(0, this.boostT - dt);
     this.invuln = Math.max(0, this.invuln - dt);
+    this.hitProtection = Math.max(0, this.hitProtection - dt);
     this.dashing = Math.max(0, this.dashing - dt);
     this.snowT = Math.max(0, this.snowT - dt);
 
     // ---- 状态异常 ----
+    if (!this.status.canAct && (this.anim !== "none" || this.game.bufferedBasic || this.drawing)) this.interruptAttack();
     this.status.update(dt, (d) => this.takeDot(d));
     const imp = this.status.consumeImpulse();
     if (imp) {

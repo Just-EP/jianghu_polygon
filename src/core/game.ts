@@ -159,6 +159,7 @@ export class Game {
   private raycaster = new THREE.Raycaster();
   readonly orbit = new OrbitCamera();
   leftDown = false;
+  bufferedBasic = false;
   private steadyEye = new THREE.Vector3();
   clock = new THREE.Clock();
   private onResize = () => this.resize();
@@ -272,7 +273,7 @@ export class Game {
   private cancelInput() {
     this.keys.clear();
     this.endOrbit();
-    this.leftDown = false;
+    this.leftDown = this.bufferedBasic = false;
     this.player.drawing = false;
     this.player.drawT = 0;
   }
@@ -349,6 +350,7 @@ export class Game {
         }
       }
       if (k === "j") {
+        if (!this.player.status.canAct) return;
         if (this.weaponId === "bow") {
           this.player.drawing = true;
           this.player.drawT = 1;
@@ -490,6 +492,7 @@ export class Game {
         canvas.classList.add("orbiting");
         return;
       }
+      if (!this.player.status.canAct) return;
       this.pointerDowns++;
       this.updateAim();
       if (e.button === 2) {
@@ -540,8 +543,17 @@ export class Game {
     // 开始 / 继续 由 AuthUI 接管，这里不再重复绑定
   }
 
-  private tryBasic() {
-    if (this.basicCd > 0) return;
+  private tryBasic(pressed = true) {
+    if (!pressed && !this.leftDown && !this.bufferedBasic) return;
+    const p = this.player;
+    if (p.dead || !p.status.canAct || p.dashing || this.weaponId === "bow") return;
+    const recovery = Math.max(this.basicCd, p.anim === "thrust" || p.anim === "slam" ? p.animT : 0);
+    if (recovery > 0) {
+      // 只记一次真实点按，长按的逐帧重试不排队。
+      if (pressed && recovery <= 0.15) this.bufferedBasic = true;
+      return;
+    }
+    this.bufferedBasic = false;
     const def = WEAPONS[this.weaponId];
     // 只有真正出手了才走冷却，避免「收招未结束」时点击被白白吞掉
     if (!basicAttack(this)) return;
@@ -632,14 +644,12 @@ export class Game {
     for (const mover of this.movers) mover.dispose?.();
     this.movers.length = 0;
     this.effects.clear();
-    this.trailTimer = this.chainSwing = this.clawGrappleT = 0;
     this.shake = this.hitstop = 0;
-    this.clawVisible = this.clawHead.visible = false;
+    this.clawHead.visible = false;
     this.chain.count = 0;
     if (this.player.weapon) this.player.weapon.group.visible = true;
-    this.player.leap = null;
-    this.player.jumpY = this.player.dashing = 0;
-    this.player.anim = "none";
+    this.player.interruptAttack();
+    this.player.dashing = 0;
     (this.player.rig.aura.material as THREE.Material).opacity = 0;
   }
 
@@ -1046,7 +1056,7 @@ export class Game {
   /** 江湖绝学：一圈剑气，消耗满战意或 60 真气 */
   castArt(): boolean {
     const p = this.player;
-    if (p.dead || this.artCd > 0) return false;
+    if (p.dead || !p.status.canAct || this.artCd > 0) return false;
     const useRage = this.rage >= 100;
     if (!useRage && p.qi < 60) {
       this.toast(this.rage > 0 ? `战意 ${Math.round(this.rage)}/100，真气亦不足` : "战意与真气皆不足");
@@ -1056,6 +1066,7 @@ export class Game {
     else p.qi -= 60;
     this.artCd = 9;
     p.invuln = Math.max(p.invuln, 0.5);
+    this.bufferedBasic = false;
     p.startAnim("cast", 0.55);
 
     const radius = 6.4 * (1 + p.stats.area * 0.5);
@@ -1121,10 +1132,23 @@ export class Game {
       this.ui.banner("枯 荣 禅 师", 2.2);
     }
   }
-  hurtPlayer(amount: number, from?: THREE.Vector3) {
-    this.player.takeDamage(amount, from);
-    // 挨打也涨战意，被围殴时更容易憋出绝学
+  hurtPlayer(amount: number, from?: THREE.Vector3, effects?: { stun?: number; knock?: number; slow?: number }) {
+    const p = this.player;
+    if (!p.takeDamage(amount, from)) return false;
+    if (p.dead) return true;
     this.addRage(3);
+    if (effects?.slow) p.status.apply("SLOW", { dur: effects.slow });
+    if (effects?.stun) {
+      p.status.apply("STUN", { dur: effects.stun, ignoreGuard: true });
+      p.interruptAttack();
+    }
+    if (effects?.knock && from) {
+      const dir = p.pos.clone().sub(from).setY(0);
+      if (dir.lengthSq() > 1e-4) {
+        p.status.apply("KNOCKBACK", { dur: effects.stun ? 0.3 : 0.4, dir, force: effects.knock });
+      }
+    }
+    return true;
   }
 
   handPos() {
@@ -1164,6 +1188,7 @@ export class Game {
   }
 
   onPlayerDeath() {
+    this.player.interruptAttack();
     this.paused = true;
     this.ui.banner("力 竭 倒 地", 2.5);
     this.screenShake(1.0);
@@ -1238,7 +1263,7 @@ export class Game {
     const move = this.moveVector();
     const moving = move.lengthSq() > 0.01;
     // 长按续招与单击一样，姿势和命中计时从同一帧开始。
-    if (this.leftDown && this.weaponId !== "bow") this.tryBasic();
+    this.tryBasic(false);
     this.player.update(dt, move, this.aimAngle, moving);
     this.player.rig.root.updateMatrixWorld(true);
 
