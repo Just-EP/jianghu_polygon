@@ -180,7 +180,7 @@ export function basicAttack(game: Game): boolean {
       const impact = dur * 0.42;
       p.startAnim("slash", dur * 0.92, game.comboSide, impact);
       game.comboSide *= -1;
-      game.scheduler.after(impact, () => {
+      p.scheduleMeleeHit(impact, () => {
         const range = def.range * rangeOf(game);
         hitSector(game, range, (150 * Math.PI) / 180, 1.05, { knock: 9, shake: 0.24, color: 0xd6e6ff, hitstop: 0.05, poise: 18 });
         game.effects.sweep(p.pos, p.facing, range, (150 * Math.PI) / 180, 0x39bfff, 0.32, 0.18);
@@ -197,7 +197,7 @@ export function basicAttack(game: Game): boolean {
         p.startAnim("thrust", dur * 1.05, 1, impact);
         game.comboIdx = 0;
         game.trailTimer = dur * 0.6;
-        game.scheduler.after(impact, () => {
+        p.scheduleMeleeHit(impact, () => {
           const len = 3.1 * rangeOf(game);
           hitRect(game, len, 0.55, 1.6, { knock: 5, color: 0xe8f2ff, shake: 0.14 });
           game.effects.sweep(p.pos, p.facing, len, 0.22, 0xe8f2ff, 0.2);
@@ -208,7 +208,7 @@ export function basicAttack(game: Game): boolean {
         const impact = dur * 0.4;
         p.startAnim("slash", dur * 0.92, side, impact);
         const arc = (100 * Math.PI) / 180;
-        game.scheduler.after(impact, () => {
+        p.scheduleMeleeHit(impact, () => {
           hitSector(game, def.range * rangeOf(game), arc, 0.82, { knock: 4, color: 0xe8f2ff });
           game.effects.sweep(p.pos, p.facing, def.range * rangeOf(game), arc, 0x48e7e2, 0.24, 0.29);
           game.audio.slash(0.9, 1.15);
@@ -223,7 +223,7 @@ export function basicAttack(game: Game): boolean {
       const impact = dur * 0.38;
       p.startAnim("slash", dur * 0.94, game.comboSide, impact);
       game.comboSide *= -1;
-      game.scheduler.after(impact, () => {
+      p.scheduleMeleeHit(impact, () => {
         const range = def.range * rangeOf(game);
         hitSector(game, range, (160 * Math.PI) / 180, 1.02, { knock: 7, color: 0xffe0c0, shake: 0.18 });
         game.effects.sweep(p.pos, p.facing, range, (160 * Math.PI) / 180, 0xff6029, 0.3, 0.18);
@@ -237,7 +237,7 @@ export function basicAttack(game: Game): boolean {
       const impact = dur * 0.32;
       p.startAnim("slash", dur * 0.85, game.comboSide, impact);
       game.comboSide *= -1;
-      game.scheduler.after(impact, () => {
+      p.scheduleMeleeHit(impact, () => {
         const arc = (100 * Math.PI) / 180;
         hitSector(game, def.range * rangeOf(game), arc, 0.88, { knock: 2, bleed: 1, color: 0xffe6b0 });
         game.effects.sweep(p.pos, p.facing, def.range * rangeOf(game), arc, 0xffa332, 0.2, 0.29);
@@ -253,7 +253,7 @@ export function basicAttack(game: Game): boolean {
       const impact = dur * 0.3;
       p.startAnim(rise ? "slam" : "thrust", dur * (rise ? 1.14 : 1.02), 1, impact);
       game.trailTimer = dur * 0.55;
-      game.scheduler.after(impact, () => {
+      p.scheduleMeleeHit(impact, () => {
         const len = def.range * rangeOf(game);
         hitRect(game, len, rise ? 0.56 : 0.42, rise ? 1.12 : 0.98, {
           knock: rise ? 3 : 5, color: 0xffd0a0,
@@ -285,7 +285,7 @@ export function basicAttack(game: Game): boolean {
       p.startAnim("swipe", dur, 1, impact);
       game.chainSwing = 0.32;
       game.trailTimer = dur * 0.8;
-      game.scheduler.after(impact, () => {
+      p.scheduleMeleeHit(impact, () => {
         const range = def.range * rangeOf(game);
         const dmg = T(game, 0.95);
         let n = 0;
@@ -338,7 +338,7 @@ export function basicAttack(game: Game): boolean {
         p.facing = Math.atan2(dir.x, dir.z);
         p.pos.addScaledVector(dir, Math.min(0.55, bd - 0.9 > 0 ? bd - 0.9 : 0));
       }
-      game.scheduler.after(impact, () => {
+      p.scheduleMeleeHit(impact, () => {
         const arc = (95 * Math.PI) / 180;
         hitSector(game, def.range * rangeOf(game), arc, 0.95, { knock: 3, color: 0xffe0a0, poise: 14 });
         game.effects.sweep(p.pos, p.facing, def.range, arc, 0xffd28a, 0.16);
@@ -354,7 +354,7 @@ export function basicAttack(game: Game): boolean {
       p.startAnim("swipe", dur * 0.85, game.comboSide, impact);
       game.comboSide *= -1;
       game.trailTimer = dur * 0.55;
-      game.scheduler.after(impact, () => {
+      p.scheduleMeleeHit(impact, () => {
         if (isAssassin && game.aimPoint) {
           const target = game.nearestEnemy(game.aimPoint, 7);
           if (target) {
@@ -945,6 +945,7 @@ export function swapWeapon(game: Game) {
   }
   const p = game.player;
   p.equip(next);
+  game.basicCd = Math.max(game.basicCd, 0.2);
   p.invuln = Math.max(p.invuln, 0.32);
   const def = WEAPONS[activeWeapon()];
   const radius = 3.0 * arcOf(game);
@@ -954,7 +955,6 @@ export function swapWeapon(game: Game) {
   const aura = p.rig.aura.material as THREE.MeshBasicMaterial;
   aura.opacity = 1;
   p.rig.aura.scale.setScalar(1);
-  game.toast(`易武 · ${def.name}`);
   // 开启 0.45s 换兵窗口
   game.combo.onSwap(game);
 }

@@ -131,7 +131,7 @@ export class WuxiaUI {
       return `<div class="slot ${rc} ${active ? "active" : ""} ${flash}" title="${it.name}${plus}｜暴击 ${crit}%">
         <span class="key">${i + 1}</span>
         <svg viewBox="0 0 24 24" style="color:${RARITY[it.rarity].css}">${ICONS[it.weaponId]}</svg>
-        <span class="nm">${it.name.replace("·", "")}${plus}</span></div>`;
+        <span class="nm">${WEAPONS[it.weaponId].name}${plus}</span></div>`;
     }).join("");
     this.weaponSlotsEl.innerHTML = slots;
 

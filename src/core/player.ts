@@ -87,6 +87,7 @@ export class Player {
   animSide = 1;
   jumpY = 0;
   private guard = 0;
+  private pendingMeleeHit: (() => void) | null = null;
   private impactPhase = 0.35;
   private stepPhase = 0;
   private stepZ = 0;
@@ -176,7 +177,14 @@ export class Player {
 
     const id: WeaponId = item?.weaponId ?? "greatsword";
     this.guard = 0;
-    if (this.anim === "slash") this.anim = "swipe";
+    this.pendingMeleeHit = null;
+    if (!this.leap) {
+      this.anim = "none";
+      this.animT = 0;
+    }
+    this.game.leftDown = false;
+    this.game.comboIdx = this.game.comboTimer = this.game.chainSwing = 0;
+    this.game.comboSide = 1;
     this.game.trailTimer = 0;
     this.game.trail.clear();
     this.game.trail.color.set(WEAPONS[id].accent);
@@ -281,6 +289,16 @@ export class Player {
     }
     if (snowRank(rpgStore.getState()) > 0) this.snowT = snowWindow(rpgStore.getState());
     return true;
+  }
+
+  // 只撤销尚未命中的近战普攻，已经离手的箭和持续技能不受换兵影响。
+  scheduleMeleeHit(delay: number, hit: () => void) {
+    this.pendingMeleeHit = hit;
+    this.game.scheduler.after(delay, () => {
+      if (this.pendingMeleeHit !== hit) return;
+      this.pendingMeleeHit = null;
+      hit();
+    });
   }
 
   startAnim(kind: AnimKind, dur: number, side = 1, impact = dur * 0.35) {

@@ -179,7 +179,7 @@ input, textarea {
 .combo-hud {
   position: absolute;
   left: 50%;
-  bottom: 132px;
+  bottom: 138px;
   transform: translateX(-50%) translateY(6px);
   display: flex;
   flex-direction: column;
@@ -228,9 +228,9 @@ input, textarea {
   box-shadow: 0 10px 30px rgba(0, 0, 0, 0.55), inset 0 0 40px rgba(0, 0, 0, 0.5);
   backdrop-filter: blur(3px);
 }
-.wb-side { display: flex; flex-direction: column; gap: 6px; }
+.wb-side { display: flex; flex-direction: column; gap: 8px; }
 .wb-title {
-  font-size: 11px; letter-spacing: 3px; color: rgba(242, 236, 222, 0.55);
+  font-size: 11px; letter-spacing: 1px; white-space: nowrap; color: rgba(242, 236, 222, 0.72);
   text-align: center;
 }
 .wb-divider {
@@ -238,6 +238,7 @@ input, textarea {
   background: linear-gradient(180deg, transparent, rgba(216, 166, 87, 0.5), transparent);
 }
 .weapon-slots, .skill-slots { display: flex; gap: 9px; }
+.skill-slots { align-self: center; }
 
 .slot {
   position: relative;
@@ -286,6 +287,19 @@ input, textarea {
 .slot.rarity-2 { border-color: #6f9ed0; }
 .slot.rarity-3 { border-color: #a97cd6; }
 .slot.rarity-4 { border-color: #f0a24a; box-shadow: 0 0 16px rgba(240, 162, 74, 0.5); }
+
+.weapon-slots .slot.active {
+  outline: 2px solid var(--gold-2);
+  outline-offset: 1px;
+}
+.weapon-slots .active .key {
+  top: 0; left: 0;
+  width: 16px; line-height: 16px;
+  font-size: 12px; font-weight: 700;
+  text-align: center; color: #241c12;
+  background: var(--gold-2);
+}
+.weapon-slots .active .nm { color: var(--gold-2); }
 
 @keyframes slotFlash {
   0% { box-shadow: 0 0 0 2px rgba(216, 166, 87, 0.95), 0 0 26px rgba(216, 166, 87, 0.85); transform: translateY(-4px); }
@@ -539,6 +553,8 @@ kbd {
   border-radius: 3px;
   box-shadow: 0 1px 0 #1a1713;
 }
+
+.weapon-keys kbd { min-width: 0; }
 
 .ink-btn {
   position: relative;

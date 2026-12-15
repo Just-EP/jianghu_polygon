@@ -468,18 +468,113 @@ test("遮挡只淡化命中的屋顶组，切图恢复共享材质；厚墙拉�
   assert.ok(camera.position.x > 10);
 });
 
-test("按下即区分转镜与攻击；先松 Alt、移出、失焦或暂停均不放箭", t => {
+function bindControls(t, game) {
   const canvas = Object.assign(new EventTarget(), { classList: { add() {}, remove() {} } });
   globalThis.window = Object.assign(new EventTarget(), { innerWidth: 800, innerHeight: 600 });
   globalThis.document = Object.assign(new EventTarget(), { getElementById: () => canvas });
   t.after(() => { delete globalThis.window; delete globalThis.document; });
-  const game = Object.assign(Object.create(Game.prototype), {
-    started: true, renderer: { domElement: canvas }, keys: new Set(), player: {}, orbit: new OrbitCamera(),
+  Object.assign(game, {
+    started: true, renderer: { domElement: canvas }, keys: new Set(), orbit: new OrbitCamera(),
     ndc: new Vector2(), pointerDowns: 0, updateAim() {},
   });
-  Object.defineProperty(game, "weaponId", { value: "bow" });
   game.bindInput();
   const send = (target, type, data) => target.dispatchEvent(Object.assign(new Event(type), data));
+  return { canvas, send };
+}
+
+function swapScene(t) {
+  const before = gameStore.getState();
+  t.after(() => gameStore.setState(before));
+  equipItem(0, makeItem("greatsword", 1, 1));
+  equipItem(1, makeItem("bow", 1, 1));
+  const game = heroScene();
+  for (const key of ["weaponId", "weaponAtkMul"]) delete game[key];
+  Object.setPrototypeOf(game, Game.prototype);
+  Object.assign(game, {
+    basicReadyAt: [0, 0], attacks: 0, comboSide: 1, comboIdx: 0, ultCd: 1,
+    enemies: { alive: () => [] }, onWeaponSwapped() {}, toast() {},
+  });
+  game.combo = { swaps: 0, onSwap() { this.swaps++; }, onAttack: () => ({ fast: 1 }) };
+  const { canvas, send } = bindControls(t, game);
+  const key = (key, repeat = false) => send(window, "keydown", { key, repeat });
+  return { game, p: game.player, key, send, canvas };
+}
+
+test("Tab 长按只易武一次，重复选中或空槽不打断蓄力、不加冷却", t => {
+  const { game, p, key, send, canvas } = swapScene(t);
+  key("Tab");
+  assert.equal(p.activeSlot, 1);
+  assert.equal(game.basicCd, 0.2);
+  assert.ok(p.invuln > 0);
+  game.time += 0.3;
+  send(canvas, "mousedown", { button: 0, clientX: 120, clientY: 120 });
+  key("Tab", true);
+  assert.deepEqual([p.activeSlot, game.combo.swaps], [1, 1]);
+  key("2");
+  equipItem(0, null);
+  key("Tab");
+  assert.deepEqual([p.activeSlot, game.combo.swaps, p.drawing, game.basicCd], [1, 1, true, 0]);
+});
+
+test("按住蓄力切回重剑不自动挥剑，松开不射箭；新输入可出招", t => {
+  const { game, p, key, send, canvas } = swapScene(t);
+  key("2");
+  send(canvas, "mousedown", { button: 0, clientX: 120, clientY: 120 });
+  assert.ok(p.drawing && game.leftDown);
+  p.anim = "shoot";
+  p.drawT = 0.6;
+  key("1");
+  assert.deepEqual([game.leftDown, p.drawing, p.drawT, p.anim], [false, false, 0, "none"]);
+  send(window, "mouseup", { button: 0 });
+  key("j");
+  assert.equal(p.anim, "slash");
+  assert.equal(game.ultCd, 1);
+});
+
+test("普攻间隔各槽独立，快速换回不能跳过原槽收招", t => {
+  const { game, p, key } = swapScene(t);
+  key("2");
+  game.basicCd = 0.55;
+  key("1");
+  key("j");
+  assert.equal(p.anim, "slash");
+  game.time += 0.2;
+  key("2");
+  assert.ok(Math.abs(game.basicCd - 0.35) < 1e-6);
+  key("1");
+  key("j");
+  assert.equal(game.attacks, 1);
+  game.time += 1;
+  key("j");
+  assert.equal(game.attacks, 2);
+});
+
+test("近战普攻命中前换兵不再打出旧招，切回也不补刀；命中后换兵保留这次伤害", t => {
+  const { game, p, key } = swapScene(t);
+  const dummy = { pos: p.pos.clone().add(new Vector3(2, 0, 0)), radius: 0.5 };
+  let hits = 0, sweeps = 0;
+  game.enemies = { alive: () => [dummy], damage: () => hits++ };
+  game.rollCrit = () => false;
+  game.effects.sweep = () => sweeps++;
+  for (const swapBack of [false, true]) {
+    assert.ok(basicAttack(game));
+    const impact = game.tasks.pop();
+    key("2");
+    if (swapBack) key("1");
+    impact.fn();
+    assert.deepEqual([hits, sweeps, p.anim], [0, 0, "none"]);
+    key("1");
+  }
+  assert.ok(basicAttack(game));
+  game.tasks.pop().fn();
+  key("2");
+  assert.deepEqual([hits, sweeps], [1, 1]);
+});
+
+test("按下即区分转镜与攻击；先松 Alt、移出、失焦或暂停均不放箭", t => {
+  const game = Object.assign(Object.create(Game.prototype), { player: {} });
+  Object.defineProperty(game, "weaponId", { value: "bow" });
+  const { canvas, send } = bindControls(t, game);
   for (const button of [0, 1]) {
     send(canvas, "mousedown", { button, altKey: true, clientX: 100, clientY: 100 });
     send(canvas, "mousemove", { buttons: button ? 4 : 1, altKey: true, clientX: 180, clientY: 75 });

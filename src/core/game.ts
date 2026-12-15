@@ -123,7 +123,10 @@ export class Game {
   accountEmail: string | null = null;
 
   ultCd = 0;
-  basicCd = 0;
+  // 两个兵器槽各自收招，切走时照常计时，切回来也不能重置间隔。
+  private basicReadyAt = [0, 0];
+  get basicCd() { return Math.max(0, this.basicReadyAt[this.player.activeSlot] - this.time); }
+  set basicCd(seconds: number) { this.basicReadyAt[this.player.activeSlot] = this.time + seconds; }
   /** 连携/势带来的临时伤害倍率（skills.T 读取） */
   dmgMul = 1;
   comboTimer = 0;
@@ -282,7 +285,7 @@ export class Game {
       if (e.isComposing || isTypeField(e.target)) return;
       const k = key(e);
       if (["w", "a", "s", "d", " ", "tab", "b", "f", "1", "2", "escape", "c", "home"].includes(k)) e.preventDefault();
-      if (this.traveling || (e.repeat && k !== "tab")) return;
+      if (this.traveling || e.repeat) return;
 
       if (!this.started) {
         if (k === "enter" || k === " ") this.start(false);
@@ -319,7 +322,7 @@ export class Game {
         if (this.orbitDrag) return;
         this.updateAim();
       }
-      if (k === "tab") { swapWeapon(this); this.basicCd = Math.max(this.basicCd, 0.2); }
+      if (k === "tab") swapWeapon(this);
       if (k === "f3") { this.dbgEl?.classList.toggle("hidden"); }
       if (k === " ") {
         const move = this.moveVector();
@@ -964,7 +967,7 @@ export class Game {
 
   onWeaponSwapped() {
     this.refreshResonance();
-    this.ui.renderWeaponSlots();
+    this.ui.pulseSlot(this.player.activeSlot);
   }
 
   /* ---------------- 工具 ---------------- */
@@ -1217,7 +1220,6 @@ export class Game {
     this.updateAim(raw);
 
     this.ultCd = Math.max(0, this.ultCd - dt);
-    this.basicCd = Math.max(0, this.basicCd - dt);
     this.artCd = Math.max(0, this.artCd - dt);
     this.trailTimer = Math.max(0, this.trailTimer - dt);
     this.chainSwing = Math.max(0, this.chainSwing - dt);
