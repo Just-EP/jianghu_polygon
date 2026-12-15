@@ -355,7 +355,7 @@ export function basicAttack(game: Game): boolean {
       game.comboSide *= -1;
       game.trailTimer = dur * 0.55;
       game.scheduler.after(impact, () => {
-        if (isAssassin) {
+        if (isAssassin && game.aimPoint) {
           const target = game.nearestEnemy(game.aimPoint, 7);
           if (target) {
             const back = new THREE.Vector3(
@@ -407,6 +407,7 @@ export function releaseArrow(game: Game) {
   p.drawing = false;
   p.drawT = 0;
   if (p.dead) return;
+  p.facing = game.aimAngle;
   const speed = 24 + 34 * t;
   const mul = 0.75 + 1.25 * t;
   const pierce = t > 0.97 ? 2 : 0;
@@ -433,6 +434,11 @@ export function castUltimate(game: Game): boolean {
   const id = game.weaponId;
   const def = WEAPONS[id];
   if (p.dead) return false;
+  const aim = game.aimPoint;
+  if (!aim && (id === "greatsword" || id === "bow" || id === "katana")) {
+    game.toast("请指向地面");
+    return false;
+  }
   if (game.ultCd > 0) {
     game.toast("绝学尚在调息");
     return false;
@@ -454,7 +460,7 @@ export function castUltimate(game: Game): boolean {
   switch (id) {
     /* ---------------- 1. 泰山压顶 ---------------- */
     case "greatsword": {
-      const target = game.aimPoint.clone();
+      const target = aim!.clone();
       const dist = target.distanceTo(p.pos);
       if (dist > 9) target.sub(p.pos).setLength(9).add(p.pos);
       target.y = game.scenes.groundAt(target.x, target.z);
@@ -576,7 +582,7 @@ export function castUltimate(game: Game): boolean {
       p.startAnim("swipe", 0.5, 1);
       const origin = p.pos.clone();
       const targets = game.enemies.alive()
-        .filter((e) => Math.hypot(e.pos.x - game.aimPoint.x, e.pos.z - game.aimPoint.z) < 4.2 + e.radius)
+        .filter((e) => Math.hypot(e.pos.x - aim!.x, e.pos.z - aim!.z) < 4.2 + e.radius)
         .slice(0, 5);
       if (!targets.length) {
         for (const e of game.enemies.alive()) {
@@ -642,7 +648,7 @@ export function castUltimate(game: Game): boolean {
 
     /* ---------------- 6. 漫天箭雨 ---------------- */
     case "bow": {
-      const center = game.aimPoint.clone();
+      const center = aim!.clone();
       const radius = 4 * arcOf(game);
       center.y = game.scenes.groundAt(center.x, center.z);
       game.effects.ring(center, radius * 0.35, radius, 0xffcf87, 0.9);

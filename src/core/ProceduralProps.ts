@@ -1,4 +1,5 @@
 import * as THREE from "three";
+import { markSight } from "./cameraSight";
 import { GeoBuilder, LP, LPVertex } from "./meshFactory";
 import { WuxiaCharacterBuilder, type HeroRig, type Palette } from "./WuxiaCharacterBuilder";
 import { C } from "./palette";
@@ -161,6 +162,7 @@ export function gableRoof(
   geo.computeVertexNormals();
   const roof = new THREE.Mesh(geo, LPVertex());
   roof.position.set(x, y, z);
+  markSight(roof);
   roof.receiveShadow = roof.castShadow = true;
   g.add(roof);
 }
@@ -316,6 +318,7 @@ export function createDetailedPavilion(lanterns: LanternRef[]): THREE.Group {
     const col = new THREE.Mesh(new THREE.CylinderGeometry(0.16, 0.18, 2.9, 8), wood);
     col.position.set(x, 2.3, z);
     g.add(plinth, col);
+    markSight(col);
   }
 
   // 美人靠（栏杆 + 回纹格）
@@ -345,6 +348,7 @@ export function createDetailedPavilion(lanterns: LanternRef[]): THREE.Group {
   // 屋顶
   const roof = createRoof(6, 3.55, 1.85, 3.86);
   roof.position.y = 0.7;
+  markSight(roof);
   g.add(roof);
 
   // 檐下宫灯（对角两盏）
@@ -412,28 +416,34 @@ export function createForge(refs: ForgeRefs): THREE.Group {
   const sideR = sideL.clone();
   sideR.position.x = 3.5;
   g.add(back, sideL, sideR);
+  for (const wall of [back, sideL, sideR]) markSight(wall, "wall");
 
   // 立柱 + 横梁
   for (const [x, z] of [[-3.5, 3.0], [3.5, 3.0], [-3.5, -3.0], [3.5, -3.0]] as const) {
     const post = new THREE.Mesh(new THREE.CylinderGeometry(0.15, 0.17, 3.1, 6), wood);
     post.position.set(x, 1.7, z);
+    markSight(post);
     g.add(post);
   }
   const beam = new THREE.Mesh(new THREE.BoxGeometry(7.4, 0.24, 0.24), wood);
   beam.position.set(0, 3.2, 3.0);
+  markSight(beam);
   g.add(beam);
 
   // 屋顶（两坡）
+  const roof = new THREE.Group();
   const roofGeo = new THREE.BoxGeometry(7.8, 0.16, 3.6);
   for (const s of [-1, 1]) {
     const r = new THREE.Mesh(roofGeo, LP(0x2f363d, { roughness: 0.7 }));
     r.position.set(0, 3.9 + 0.35, s * 1.55);
     r.rotation.x = s * 0.38;
-    g.add(r);
+    roof.add(r);
   }
   const ridge = new THREE.Mesh(new THREE.BoxGeometry(7.9, 0.2, 0.3), LP(0x23292f));
   ridge.position.set(0, 4.32, 0);
-  g.add(ridge);
+  roof.add(ridge);
+  markSight(roof);
+  g.add(roof);
 
   // 锻炉
   const furnace = new THREE.Mesh(new THREE.BoxGeometry(1.9, 1.5, 1.5), brick);
@@ -1444,6 +1454,7 @@ export function createRuinAltar(): AltarRefs {
     shaft.position.set(px, 1.35 + h / 2, pz);
     shaft.rotation.z = rand(-0.05, 0.05);
     group.add(shaft);
+    markSight(shaft);
     // 断口
     const top = new THREE.Mesh(new THREE.ConeGeometry(0.34, 0.26, 6), stoneDark);
     top.position.set(px, 1.35 + h + 0.1, pz);

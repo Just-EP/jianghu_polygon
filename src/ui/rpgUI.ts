@@ -1,4 +1,5 @@
 import type { Game } from "../core/game";
+import { CAMERA_PRESETS, type CameraPreset } from "../core/camera";
 import {
   addMaterial, canUpgrade, claimQuest, currentQuest, expToNext, fmtTime, learnXinfa, maxHpOf, maxQiOf,
   rpgStore, sceneName, spendPoint, upgradeCost, upgradeWeapon, type SceneId,
@@ -415,6 +416,10 @@ export class RPCPanels {
   }
 
   /* ---------------- 系统菜单 ---------------- */
+  isMenuOpen() {
+    return !this.menuEl.classList.contains("hidden");
+  }
+
   openMenu() {
     this.renderMenu();
     this.open(this.menuEl);
@@ -426,30 +431,55 @@ export class RPCPanels {
     this.menuEl.innerHTML = `
       <h2>系 统 <small>Esc 关闭</small></h2>
       <div class="summary">
-        角色 LV.${s.level} · ${sceneName(s.scene)}<br>
-        名籍：${who}<br>
+        LV.${s.level} · ${sceneName(s.scene)}　名籍：<span class="account"></span><br>
         上次存档：${s.savedAt ? fmtTime(s.savedAt) : "尚未存档"}
       </div>
-      <button class="ink-btn" data-act="save">保 存 进 度</button>
-      <button class="ink-btn ghost" data-act="load">读 取 进 度</button>
-      <button class="ink-btn ghost" data-act="bounty">江 湖 悬 赏</button>
-      <button class="ink-btn ghost" data-act="codex">江 湖 录 · 图 鉴</button>
-      <button class="ink-btn danger" data-act="reset">重 置 存 档（新游戏）</button>
-      <button class="ink-btn ghost small" data-act="logout" style="margin-top:8px">退 出 登 录</button>
-      <div style="margin-top:14px;padding-top:10px;border-top:1px dashed rgba(36,33,29,.25)">
-        <div style="font-size:11px;letter-spacing:2px;color:#8b8375;margin-bottom:6px">角色配色</div>
-        <div style="display:flex;gap:6px;justify-content:center;flex-wrap:wrap">
-          ${(Object.keys(PALETTES) as PaletteKey[]).map((k) => `
-            <button class="ink-btn ghost small" style="width:auto;flex:0 0 auto;padding:5px 12px" data-pal="${k}">${PALETTES[k].name}</button>
-          `).join("")}
+      <div class="menu-section">
+        <div class="row">镜头视角
+          <button class="menu-link" data-act="home">恢复默认视角 <kbd>Home</kbd></button>
         </div>
-        <button class="ink-btn ghost small" data-act="outline" style="margin-top:8px">描边：${this.game.outlineOn ? "开" : "关"}</button>
+        <div class="menu-grid cameras">
+          ${(Object.keys(CAMERA_PRESETS) as CameraPreset[]).map(k =>
+            `<button class="ink-btn" data-camera="${k}" aria-pressed="${this.game.orbit.preset === k}">${CAMERA_PRESETS[k]}</button>`
+          ).join("")}
+        </div>
+        <div class="camera-help">中键或 Alt / Option + 左键拖动旋转 · 滚轮缩放</div>
+      </div>
+      <div class="menu-section">
+        <div class="row">角色配色
+          <button class="menu-link" data-act="outline">描边：${this.game.outlineOn ? "开" : "关"}</button>
+        </div>
+        <div class="menu-grid colors">
+          ${(Object.keys(PALETTES) as PaletteKey[]).map(k =>
+            `<button class="ink-btn ghost" data-pal="${k}">${PALETTES[k].name}</button>`
+          ).join("")}
+        </div>
+      </div>
+      <div class="menu-section menu-grid actions">
+        <button class="ink-btn" data-act="save">保存进度</button>
+        <button class="ink-btn ghost" data-act="load">读取进度</button>
+        <button class="ink-btn ghost" data-act="bounty">江湖悬赏</button>
+        <button class="ink-btn ghost" data-act="codex">江湖录 · 图鉴</button>
+      </div>
+      <div class="row">
+        <button class="menu-link" data-act="reset">重置存档（新游戏）</button>
+        <button class="menu-link" data-act="logout">退出登录</button>
       </div>`;
+    this.menuEl.querySelector(".account")!.textContent = who;
+    this.menuEl.querySelectorAll<HTMLElement>("[data-camera]").forEach(btn => {
+      btn.addEventListener("click", () => {
+        this.game.setCamera(btn.dataset.camera as CameraPreset);
+        this.closeAll();
+      });
+    });
 
     this.menuEl.querySelectorAll<HTMLElement>("[data-act]").forEach((btn) => {
       btn.addEventListener("click", () => {
         const act = btn.dataset.act;
-        if (act === "save") {
+        if (act === "home") {
+          this.game.setCamera("classic");
+          this.closeAll();
+        } else if (act === "save") {
           this.game.saveNow(true);
           this.renderMenu();
         } else if (act === "load") {
@@ -827,58 +857,37 @@ export class RPCPanels {
     });
   }
 
-  /* ================= 主城导览 ================= */
+  /* ================= 当前地图导览 ================= */
+  isMapOpen() {
+    return !this.mapEl.classList.contains("hidden");
+  }
+
   openMap() {
-    const s = rpgStore.getState();
-    const p = this.game.player.pos;
-    const marks: { name: string; x: number; z: number; note: string }[] = s.scene === "capital"
-      ? [
-          { name: "天工锻造阁 · 欧冶子", x: -36, z: 40, note: "强化 / 重铸" },
-          { name: "行脚货郎", x: -18, z: 22, note: "药与玄铁" },
-          { name: "悦来酒楼 · 掌柜", x: 32, z: 38, note: "回满 · 设回城" },
-          { name: "龙门镖局 · 总镖头", x: 48, z: 64, note: "悬赏" },
-          { name: "文渊藏经阁 · 隐士", x: -38, z: -30, note: "洗髓易筋" },
-          { name: "回春堂 · 郎中", x: -22, z: -46, note: "丹药增益" },
-          { name: "正气武馆 · 总教头", x: 45, z: -36, note: "切磋 / 教学" },
-          { name: "演武场 · 试炼木桩", x: 52, z: -22, note: "破韧 / 击飞" },
-          { name: "江湖驿站 · 车夫", x: 4.6, z: -53, note: "舆图传送" },
-          { name: "中央广场 · 青铜大鼎", x: 0, z: 0, note: "城中地标" },
-        ]
-      : [
-          { name: "青溪村 · 铁匠", x: 10, z: -7, note: "强化 / 重铸" },
-          { name: "青溪村 · 告示牌", x: 4.4, z: 6.4, note: "悬赏" },
-          { name: "村口 · 荒郊界碑", x: 1.9, z: -16, note: "出村" },
-          { name: "荒郊 · 古栈道", x: -22, z: -17, note: "去峡谷" },
-          { name: "峡谷 · 祭坛", x: 0, z: -24, note: "铁面判官" },
-          { name: "天工城 · 驿站", x: 0, z: -57, note: "舆图传送" },
-        ];
-
-    const rows = marks
-      .map((m) => {
-        const dx = m.x - p.x, dz = m.z - p.z;
-        const d = Math.hypot(dx, dz);
-        // 屏幕方向：+Z 向下，+X 向右
-        const ang = Math.atan2(dx, -dz);
-        const arrows = ["↑", "↗", "→", "↘", "↓", "↙", "←", "↖"];
-        const idx = Math.round((ang / (Math.PI / 2)) * 2 + 8) % 8;
-        return `<div class="forge-wpn">
-          <div style="flex:1">
-            <div class="nm">${m.name}</div>
-            <div style="font-size:11px;color:#6a6459">${m.note}　(${m.x}, ${m.z})</div>
-          </div>
-          <div class="cost" style="font-size:15px;color:#8a6a3a">${arrows[idx]} ${Math.round(d)}m</div>
-        </div>`;
-      })
-      .join("");
-
+    const { scenes, player, orbit } = this.game;
+    const notes: Record<string, string> = {
+      forgeCapital: "强化 / 重铸", peddler: "药与玄铁", innCapital: "回满 · 设回城点",
+      escort: "悬赏", sage: "洗髓易筋", doctor: "丹药增益", coach: "切磋 / 教学",
+      arena: "破韧 / 击飞", smith: "强化 / 重铸", elder: "村中委托",
+      carterVillage: "乘车去天工城", groom: "舆图传送", carter: "江湖驿站",
+      toTemple: "进入幽冥古刹", toCanyon: "古栈道", toWild: "村口牌坊",
+    };
+    // 外地图只显示本地出口；城门未开放，不当作可通行出口。
+    const marks = scenes.getInteractables().filter(it => !it.id.startsWith("gate-"))
+      .map(it => ({ label: it.label, pos: it.pos, note: notes[it.id], near: it === this.game.nearInteract }));
+    for (const m of scenes.landmarks) marks.push({ ...m, note: "地标", near: false });
+    const rows = marks.map(({ label, pos, note, near }) => {
+      const dx = pos.x - player.pos.x, dz = pos.z - player.pos.z;
+      const d = Math.hypot(dx, dz);
+      const dir = near ? "[ F ]" : orbit.arrow(dx, dz);
+      return `<div class="guide-row">
+        <span>${label}</span><small>${note ?? ""}</small>
+        <b>${dir}　${Math.round(d)} m</b>
+      </div>`;
+    }).join("");
     this.mapEl.innerHTML = `
-      <h2>城 中 导 览 <small>M 关闭</small></h2>
-      <div class="mat-row">
-        <span>${sceneName(s.scene)}</span>
-        <span style="margin-left:auto;opacity:.7">箭头为屏幕方向</span>
-      </div>
-      ${rows}
-      <div class="hintline">主城布局：北为驿站与武林盟牌坊，南为朱雀门，四坊分居四方</div>`;
+      <h2>${sceneName(scenes.current)} · 导览 <small>M 关闭</small></h2>
+      <div class="mat-row">箭头随视角转动 · ↑ 为屏幕上方，按 W 前行</div>
+      ${rows}`;
     this.open(this.mapEl);
   }
 

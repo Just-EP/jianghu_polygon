@@ -1,4 +1,5 @@
 import * as THREE from "three";
+import { CameraSight, markSight } from "./cameraSight";
 
 import { GeoBuilder, LP, LPVertex, createBambooGeometry, createMapleGeometry, createGate } from "./meshFactory";
 import {
@@ -112,6 +113,7 @@ export class SceneManager {
   capital = new THREE.Group();
   temple = new THREE.Group();
   current: SceneId = "village";
+  readonly sight = new CameraSight();
   /** 当前场景的生态刷新点 */
   wildZones: ZoneDef[] = [];
   canyonZones: ZoneDef[] = [];
@@ -456,6 +458,7 @@ export class SceneManager {
 
     // 村口牌坊 + 传送（屏幕右上角）
     const gate = createGate();
+    markSight(gate);
     const gv = new THREE.Vector3(0, 0, -20);
     const gateRot = Math.PI;
     gate.position.set(gv.x, terrainHeight(gv.x, gv.z), gv.z);
@@ -546,6 +549,7 @@ export class SceneManager {
     const bambooGeo = createBambooGeometry(7.2);
     const bambooMat = LP(0xffffff, { roughness: 0.88, side: THREE.DoubleSide, vertexColors: true });
     applyWind(bambooMat, this.windUniforms, 1);
+    this.sight.veilInstances(bambooMat);
     const COUNT = 1500;
     const bamboo = new THREE.InstancedMesh(bambooGeo, bambooMat, COUNT);
     bamboo.castShadow = bamboo.receiveShadow = true;
@@ -579,6 +583,7 @@ export class SceneManager {
 
     // 枫树
     const mapleMat = LP(0xffffff, { vertexColors: true, roughness: 0.9 });
+    this.sight.veilInstances(mapleMat);
     const mapleGeo = createMapleGeometry();
     const maples = new THREE.InstancedMesh(mapleGeo, mapleMat, 26);
     maples.castShadow = maples.receiveShadow = true;
@@ -602,6 +607,7 @@ export class SceneManager {
 
     // 精细岩石（三种变体实例化）
     const rockMat = LPVertex({ roughness: 0.96 });
+    this.sight.veilInstances(rockMat);
     for (let v = 0; v < 3; v++) {
       const geo = createDetailedRock(v * 7.7 + 1);
       const mesh = new THREE.InstancedMesh(geo, rockMat, 16);
@@ -815,11 +821,11 @@ export class SceneManager {
     const gateZ2 = -33;
     for (const gx of [-3.8, 3.8]) {
       const h = 6.8;
-      cyl(root, 0.32, 0.42, h, 6, LP(0x5a5e56, { roughness: 0.96 }), gx, h / 2, gateZ2);
+      markSight(cyl(root, 0.32, 0.42, h, 6, LP(0x5a5e56, { roughness: 0.96 }), gx, h / 2, gateZ2));
       col.addCircle(gx, gateZ2, 0.46);
     }
-    box(root, 9.6, 0.7, 1.0, LP(0x54584f), 0, 6.9, gateZ2);
-    box(root, 2.8, 0.9, 0.2, LP(0x3a3e36), 0, 7.0, gateZ2 + 0.5);
+    markSight(box(root, 9.6, 0.7, 1.0, LP(0x54584f), 0, 6.9, gateZ2));
+    markSight(box(root, 2.8, 0.9, 0.2, LP(0x3a3e36), 0, 7.0, gateZ2 + 0.5));
     // 门洞里的幽蓝光门（可通行）
     const tPortal = createPortal(0x6ac8ff);
     tPortal.group.position.set(0, 0, gateZ2);
@@ -854,6 +860,7 @@ export class SceneManager {
 
     // 赤褐崖壁：三圈不同变体，围合出峡谷
     const cliffMat = LPVertex({ roughness: 0.97 });
+    this.sight.veilInstances(cliffMat);
     for (let v = 0; v < 3; v++) {
       const geo = createCliffGeometry(v * 13.7 + 5);
       const mesh = new THREE.InstancedMesh(geo, cliffMat, 22);
@@ -888,6 +895,7 @@ export class SceneManager {
       const geo = createDetailedRock(v * 5.3 + 2);
       const mat = LPVertex({ roughness: 0.96 });
       const mesh = new THREE.InstancedMesh(geo, mat, 12);
+      this.sight.veilInstances(mat);
       mesh.castShadow = mesh.receiveShadow = true;
       const d = new THREE.Object3D();
       for (let k = 0; k < 12; k++) {
@@ -913,6 +921,7 @@ export class SceneManager {
     // 枯木
     const deadGeo = createDeadTreeGeometry();
     const deadMat = LPVertex({ roughness: 0.96 });
+    this.sight.veilInstances(deadMat);
     const dead = new THREE.InstancedMesh(deadGeo, deadMat, 30);
     dead.castShadow = dead.receiveShadow = true;
     for (let k = 0; k < 30; k++) {
@@ -1066,7 +1075,7 @@ export class SceneManager {
     box(g, W + 1.4, 0.25, D + 1.4, LP(0x8b8b80, { roughness: 0.95 }), 0, 0.125, 0);
     box(g, W + 1.8, 0.1, D + 1.8, LP(0x9c9c90, { roughness: 0.95 }), 0, 0.28, 0);
     // 白墙
-    box(g, W, H, D, LP(0xe6e0d0, { roughness: 0.95 }), 0, 0.3 + H / 2, 0);
+    markSight(box(g, W, H, D, LP(0xe6e0d0, { roughness: 0.95 }), 0, 0.3 + H / 2, 0), "wall");
     // 人字山墙（左右各一片，ExtrudeGeometry 三角形）
     const tri = new THREE.Shape();
     tri.moveTo(-D / 2, 0);
@@ -1122,7 +1131,7 @@ export class SceneManager {
     // 六柱（3 × 2）
     for (const sx of [-W / 2 + 0.6, 0, W / 2 - 0.6]) {
       for (const sz of [-D / 2 + 0.6, D / 2 - 0.6]) {
-        cyl(g, 0.15, 0.17, 3.4, 7, LP(0x5a4028, { roughness: 0.93 }), sx, 1.9, sz);
+        markSight(cyl(g, 0.15, 0.17, 3.4, 7, LP(0x5a4028, { roughness: 0.93 }), sx, 1.9, sz));
         cyl(g, 0.24, 0.28, 0.2, 8, LP(0x8b8b80, { roughness: 0.95 }), sx, 0.32, sz);
         // 斜撑雀替
         for (const dz of [-1, 1]) {
@@ -1477,11 +1486,11 @@ export class SceneManager {
     const gateZ = 30;
     for (const gx of [-6, -2.2, 2.2, 6]) {
       const h = gx === 0 ? 8 : 7;
-      cyl(root, 0.28, 0.34, h, 6, LP(0x5a5e56, { roughness: 0.96 }), gx, h / 2, gateZ);
+      markSight(cyl(root, 0.28, 0.34, h, 6, LP(0x5a5e56, { roughness: 0.96 }), gx, h / 2, gateZ));
       cyl(root, 0.44, 0.5, 0.4, 6, LP(0x4a4e46), gx, 0.2, gateZ);
       col.addCircle(gx, gateZ, 0.42);
     }
-    box(root, 13, 0.6, 0.8, LP(0x5a5e56, { roughness: 0.96 }), 0, 6.6, gateZ);
+    markSight(box(root, 13, 0.6, 0.8, LP(0x5a5e56, { roughness: 0.96 }), 0, 6.6, gateZ));
     // 断掉的横枋
     box(root, 5.6, 0.5, 0.7, LP(0x54584f), -4.2, 7.4, gateZ, 0.04);
     // 匾额（残）
@@ -1495,7 +1504,7 @@ export class SceneManager {
       [-20, -34, 7, 2.4, 0.34], [19, -36, 8, 3.0, -0.3],
     ];
     for (const [rx, rz, rw, rh, rot] of ruins) {
-      box(root, rw, rh, 0.7, LP(0x6a3a32, { roughness: 0.95 }), rx, rh / 2, rz, rot);
+      markSight(box(root, rw, rh, 0.7, LP(0x6a3a32, { roughness: 0.95 }), rx, rh / 2, rz, rot), "wall");
       // 剥落的白灰层
       box(root, rw * 0.7, rh * 0.5, 0.74, LP(0x8a8072, { roughness: 0.97 }), rx + 0.3, rh * 0.35, rz, rot);
       col.addBox(rx, rz, rw / 2, 0.5, rot);
@@ -1594,7 +1603,7 @@ export class SceneManager {
     }
     // 残墙
     box(root, 16, 2.6, 0.7, LP(0x6a3a32), bx, 2.3, bz - 8.4);
-    box(root, 9, 1.6, 0.7, LP(0x6a3a32), bx - 6, 1.8, bz + 8.4, 0.06);
+    markSight(box(root, 9, 1.6, 0.7, LP(0x6a3a32), bx - 6, 1.8, bz + 8.4, 0.06), "wall");
     col.addBox(bx, bz - 8.4, 8, 0.5);
     // 佛像残躯（无头）
     put(root, new THREE.CylinderGeometry(0.9, 1.4, 3.0, 8), LP(0x7a7a6e, { roughness: 0.97 }), bx, 2.6, bz);
@@ -1668,6 +1677,7 @@ export class SceneManager {
     this.platforms = id === "capital" ? CAPITAL_PLATFORMS.slice() : [];
     this.interactables = this.stored.filter((it) => (it.scenes ?? ["village"]).includes(id));
     this.collision.dynamic.length = 0;
+    this.sight.setScene(id === "wilderness" ? this.wild : this[id]);
     this.applyMood(id);
     void silent;
   }
@@ -1747,6 +1757,14 @@ export class SceneManager {
       ? [probe("房", -15, -5), probe("柱", -6.06, -7.82), probe("墙", 12.6, -8.59), probe("石", 7.6, 7.6)]
       : [probe("碑", 1.9, 25.5), probe("碑", 1.9, -22.5)];
     return `col ${col.staticCount}/${col.dynamic.length} dyn ${parts.join(" ")}`;
+  }
+
+  get landmarks() {
+    if (this.current === "canyon" && this.altar) {
+      return [{ label: "峡谷祭坛", pos: this.altar.group.position }];
+    }
+    if (this.current === "capital") return [{ label: "八卦广场 · 青铜大鼎", pos: new THREE.Vector3() }];
+    return [];
   }
 
   /** 当前场景所有可交互对象 */

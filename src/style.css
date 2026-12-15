@@ -50,6 +50,8 @@ input, textarea {
   filter: saturate(1.1) contrast(1.05);
 }
 
+#game.orbiting { cursor: grabbing; }
+
 #hud::before {
   content: "";
   position: absolute;
@@ -714,11 +716,29 @@ kbd {
 .forge-wpn .cost { font-size: 11px; color: #6a6459; text-align: right; line-height: 1.6; }
 
 /* 系统菜单 */
-.menu { width: min(420px, 88vw); text-align: center; }
-.menu .summary { font-size: 12px; color: #6a6459; line-height: 1.9; margin-bottom: 14px; }
-.menu .ink-btn { display: block; width: 100%; margin-top: 8px; padding: 9px 0; letter-spacing: 4px; font-size: 15px; }
-.menu .ink-btn.danger { color: #ffd9d9; border-color: #7d2f24; background: linear-gradient(180deg, #4a1f1a, #2a100d); }
-.menu .ink-btn.small { font-size: 12px; padding: 6px 0; letter-spacing: 2px; }
+.menu { width: min(440px, 90vw); max-height: 92vh; text-align: center; }
+.menu .summary { font-size: 14px; color: #635741; line-height: 1.6; overflow-wrap: anywhere; }
+.menu-section { border-top: 1px dashed #b4a789; margin: 14px 0; padding-top: 12px; }
+.menu-grid { display: grid; gap: 8px; }
+.menu-grid.cameras { grid-template-columns: repeat(3, 1fr); margin: 9px 0; }
+.menu-grid.colors { grid-template-columns: repeat(4, 1fr); margin-top: 9px; }
+.menu-grid.actions { grid-template-columns: 1fr 1fr; }
+.menu .ink-btn { padding: 9px 0; font-size: 15px; letter-spacing: 1px; }
+.menu .cameras .ink-btn { box-shadow: none; }
+.menu .cameras [aria-pressed="false"] { background: transparent; color: var(--ink); border-color: #a29580; }
+.menu .cameras [aria-pressed="true"] { background: var(--cinnabar-dark); border-color: #76232d; }
+.menu .ink-btn:hover { border-color: var(--cinnabar-dark); }
+.menu-link { background: none; padding: 3px 0; border: 0; font: 14px var(--font-cn); color: #645744; cursor: pointer; }
+.menu-link:hover, .menu-link[data-act="reset"] { color: var(--cinnabar-dark); }
+.menu-link kbd { min-width: auto; padding: 2px 5px; }
+.camera-help { color: #635741; font-size: 13px; line-height: 1.6; }
+
+#map-panel { width: min(560px, 90vw); max-height: 90vh; }
+.guide-row { display: grid; grid-template-columns: 1fr auto 90px; align-items: center; gap: 10px; padding: 10px 0; }
+.guide-row + .guide-row { border-top: 1px solid #c1b29275; }
+.guide-row small { color: #6a604d; }
+.guide-row b { color: var(--cinnabar-dark); text-align: right; white-space: nowrap; }
+#start .scroll-inner { max-height: calc(100vh - 96px); overflow: auto; }
 
 /* 背包：材料行 */
 .mat-row { display: flex; gap: 16px; font-size: 12px; color: #4a453c; margin-bottom: 10px; padding-bottom: 8px; border-bottom: 1px dashed rgba(36,33,29,.22); }

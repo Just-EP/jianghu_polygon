@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import { after, test } from "node:test";
-import { Scene, Vector3 } from "three";
+import { BoxGeometry, Group, Mesh, MeshStandardMaterial, PerspectiveCamera, Ray, Raycaster, Scene, Vector2, Vector3 } from "three";
 import { createServer } from "vite";
 
 const vite = await createServer({
@@ -8,6 +8,9 @@ const vite = await createServer({
   optimizeDeps: { noDiscovery: true },
 });
 after(() => vite.close());
+const { OrbitCamera, hitGround } = await vite.ssrLoadModule("/src/core/camera.ts");
+const { CameraSight, markSight } = await vite.ssrLoadModule("/src/core/cameraSight.ts");
+const { Game } = await vite.ssrLoadModule("/src/core/game.ts");
 const { Effects } = await vite.ssrLoadModule("/src/core/effects.ts");
 const { basicAttack, castUltimate } = await vite.ssrLoadModule("/src/core/skills.ts");
 const { Player } = await vite.ssrLoadModule("/src/core/player.ts");
@@ -345,4 +348,175 @@ test("祭坛预警贴合台面、台阶和八角边缘", () => {
   assert.equal(altarHeight(0, 8), 0.18);
   assert.equal(altarHeight(5, 5), 0.42);
   assert.equal(altarHeight(6, 6), 0);
+});
+
+test("自由镜头跨过 ±π，移动、导览始终与屏幕方向一致；两端缩放均可复位", () => {
+  const camera = new PerspectiveCamera(), orbit = new OrbitCamera(), sight = new CameraSight();
+  const pos = new Vector3(2, 0.3, -7);
+  const place = () => orbit.place(camera, pos, 1, 1 / 60, sight, true);
+  place();
+  const original = camera.position.clone();
+  assert.ok(original.distanceTo(new Vector3(15.5, 17.8, 6.5)) < 1e-6);
+  const start = orbit.arrow(8.8, -51);
+  for (let i = 1; i <= 360; i++) {
+    const last = camera.position.clone();
+    orbit.rotate(-Math.PI / 180 / 0.006, 0);
+    place();
+    assert.ok(camera.position.distanceTo(last) < 0.34);
+    const forward = camera.getWorldDirection(new Vector3()).setY(0).normalize();
+    assert.ok(forward.dot(orbit.direction(0, 1)) > 0.99999);
+    assert.equal(orbit.arrow(forward.x, forward.z), "↑");
+    assert.equal(orbit.arrow(-forward.z, forward.x), "→");
+    if (i === 180) assert.equal(orbit.arrow(8.8, -51), "↙");
+  }
+  assert.equal(start, "↗");
+  assert.ok(camera.position.distanceTo(original) < 1e-6);
+  for (const sign of [-1, 1]) {
+    orbit.rotate(500, sign * 800);
+    assert.equal(Math.round(orbit.pitch * 180 / Math.PI), sign === 1 ? 75 : 15);
+    for (let i = 0; i < 20; i++) orbit.wheel(sign);
+    assert.equal(orbit.zoom, sign === 1 ? 1.5 : 0.42);
+    orbit.select("classic", 0);
+    place();
+    assert.ok(camera.position.distanceTo(original) < 1e-6);
+  }
+});
+
+test("第三人称只在切入时对准身后，首领倍率不写回设置，切图立即落位", () => {
+  const camera = new PerspectiveCamera(), orbit = new OrbitCamera(), sight = new CameraSight();
+  const p = new Vector3();
+  orbit.select("third", 1.2);
+  const forward = new Vector3(Math.sin(1.2), 0, Math.cos(1.2));
+  assert.ok(forward.dot(orbit.direction(0, 1)) > 0.99999);
+  orbit.rotate(70, 20);
+  orbit.wheel(-1);
+  const { yaw, pitch, zoom } = orbit;
+  const distance = () => camera.position.distanceTo(p.clone().setY(p.y + 1.1));
+  orbit.place(camera, p, 1, 0, sight, true);
+  const base = distance();
+  for (let n = 0; n < 2; n++) {
+    for (const scale of [1.16, 1]) {
+      for (let i = 0; i < 300; i++) orbit.place(camera, p, scale, 1 / 60, sight);
+      assert.ok(Math.abs(distance() / base - scale) < 0.001);
+    }
+    p.set(10, 0.3, n ? 50 : -50);
+    orbit.place(camera, p, 1, 0, sight, true);
+    assert.ok(Math.abs(distance() - base) < 1e-6);
+    assert.deepEqual([orbit.yaw, orbit.pitch, orbit.zoom], [yaw, pitch, zoom]);
+  }
+});
+
+test("地面拾取优先近处台阶，箭雨中心在台面；无落点不耗真气、冷却或连携", () => {
+  const out = new Vector3();
+  const ray = new Ray(new Vector3(0, 2, 10), new Vector3(0, -0.1, -1).normalize());
+  const scene = { playRadius: 38, groundAt: altarHeight };
+  assert.ok(hitGround(ray, scene, out).distanceTo(new Vector3(0, 1.07, 0.7)) < 0.001);
+  const bow = skillScene("bow");
+  bow.arrowGeo = createArrowGeometry();
+  bow.scenes = scene;
+  bow.aimPoint.copy(out);
+  assert.ok(castUltimate(bow));
+  assert.ok(bow.effects.strokes.some(s => s.mesh.visible && s.mesh.position.distanceTo(out) < 0.13));
+  const step = { playRadius: 38, groundAt: (_, z) => z > 7 && z < 7.5 ? 1.8 : 0 };
+  assert.ok(Math.abs(hitGround(ray, step, out).z - 7.5) < 0.001);
+  ray.direction.y *= -1;
+  for (const id of ["bow", "greatsword", "katana"]) {
+    const game = skillScene(id);
+    game.aimPoint = hitGround(ray, scene, out);
+    game.ultCd = 0;
+    game.toast = () => {};
+    game.combo.onAttack = () => assert.fail("消耗了连携");
+    assert.equal(game.aimPoint, null);
+    assert.equal(castUltimate(game), false);
+    assert.deepEqual([game.player.qi, game.ultCd, game.tasks.length, game.movers.length], [100, 0, 0, 0]);
+  }
+});
+
+test("遮挡只淡化命中的屋顶组，切图恢复共享材质；厚墙拉近，绕开后平滑退出", () => {
+  const sight = new CameraSight(), scene = new Group(), roof = new Group();
+  const mat = new MeshStandardMaterial(), geo = new BoxGeometry(5, 0.2, 4);
+  const tile = new Mesh(geo, mat), ridge = tile.clone(), other = tile.clone();
+  tile.position.set(0, 3, 5);
+  ridge.position.set(0, 4, 8);
+  other.position.set(10, 3, 5);
+  roof.add(tile, ridge);
+  markSight(roof);
+  markSight(other);
+  scene.add(roof, other);
+  const eye = new Vector3(0, 5, 10), p = new Vector3();
+  sight.setScene(scene);
+  sight.update(eye, p, 0, 1 / 60);
+  assert.ok(tile.material.opacity < 0.3 && ridge.material.opacity < 0.3);
+  assert.equal(other.material.opacity, 1);
+  const wall = new Mesh(new BoxGeometry(6, 5, 0.6), mat);
+  wall.position.set(0, 2.5, 4);
+  markSight(wall, "wall");
+  const next = new Group();
+  next.add(wall);
+  sight.setScene(next);
+  assert.equal(tile.material, mat);
+  assert.equal(ridge.material, mat);
+  const camera = new PerspectiveCamera(), orbit = new OrbitCamera();
+  orbit.select("third", Math.PI);
+  const place = () => orbit.place(camera, p, 1, 1 / 60, sight);
+  place();
+  assert.ok(camera.position.z < 3.7 && camera.position.z > 3);
+  orbit.yaw = Math.PI / 2;
+  place();
+  assert.ok(camera.position.x < 5);
+  for (let i = 0; i < 120; i++) place();
+  assert.ok(camera.position.x > 10);
+});
+
+test("按下即区分转镜与攻击；先松 Alt、移出、失焦或暂停均不放箭", t => {
+  const canvas = Object.assign(new EventTarget(), { classList: { add() {}, remove() {} } });
+  globalThis.window = Object.assign(new EventTarget(), { innerWidth: 800, innerHeight: 600 });
+  globalThis.document = Object.assign(new EventTarget(), { getElementById: () => canvas });
+  t.after(() => { delete globalThis.window; delete globalThis.document; });
+  const game = Object.assign(Object.create(Game.prototype), {
+    started: true, renderer: { domElement: canvas }, keys: new Set(), player: {}, orbit: new OrbitCamera(),
+    ndc: new Vector2(), pointerDowns: 0, updateAim() {},
+  });
+  Object.defineProperty(game, "weaponId", { value: "bow" });
+  game.bindInput();
+  const send = (target, type, data) => target.dispatchEvent(Object.assign(new Event(type), data));
+  for (const button of [0, 1]) {
+    send(canvas, "mousedown", { button, altKey: true, clientX: 100, clientY: 100 });
+    send(canvas, "mousemove", { buttons: button ? 4 : 1, altKey: true, clientX: 180, clientY: 75 });
+    if (!button) send(window, "keyup", { key: "Alt" });
+    else send(canvas, "mouseleave");
+    assert.equal(game.orbitDrag, null);
+    send(window, "mouseup", { button });
+    assert.equal(game.pointerDowns, 0);
+  }
+  for (const pause of [true, false]) {
+    game.paused = false;
+    send(window, "keydown", { key: "w", code: "KeyW" });
+    send(canvas, "mousedown", { button: 0, clientX: 110, clientY: 120 });
+    assert.ok(game.player.drawing && game.leftDown);
+    if (pause) game.paused = true;
+    else send(window, "blur");
+    send(window, "mouseup", { button: 0 });
+    assert.deepEqual([game.player.drawing, game.player.drawT, game.leftDown, game.keys.size], [false, 0, false, 0]);
+  }
+});
+
+test("震屏不改变准星射线，首领离开视野距离后恢复玩家缩放", () => {
+  const camera = new PerspectiveCamera(44, 1.6, 0.1, 420);
+  const game = Object.assign(Object.create(Game.prototype), {
+    camera, orbit: new OrbitCamera(), ndc: new Vector2(0.28, 0.1),
+    player: { pos: new Vector3() }, scenes: { sight: new CameraSight(), groundAt: () => 0, playRadius: 38 },
+    enemies: { boss: { pos: new Vector3(2, 0, 2) } }, groundHit: new Vector3(),
+    raycaster: new Raycaster(), steadyEye: new Vector3(), shake: 1,
+  });
+  game.updateAim(0, true);
+  const eye = camera.position.clone(), aim = game.aimPoint.clone();
+  game.composer = { render() { camera.updateMatrixWorld(); } };
+  game.render();
+  assert.ok(camera.position.equals(eye));
+  game.updateAim();
+  assert.ok(game.aimPoint.distanceTo(aim) < 1e-7);
+  game.enemies.boss.pos.z = 20;
+  for (let i = 0; i < 300; i++) game.updateAim(1 / 60);
+  assert.ok(camera.position.distanceTo(new Vector3(13.5, 17.5, 13.5)) < 0.01);
 });

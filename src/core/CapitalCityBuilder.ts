@@ -1,4 +1,5 @@
 import * as THREE from "three";
+import { markSight } from "./cameraSight";
 import type { CollisionWorld } from "./collision";
 import { createNpc, gableRoof } from "./ProceduralProps";
 import { GeoBuilder, LP, LPVertex } from "./meshFactory";
@@ -140,6 +141,7 @@ function pillar(g: G, x: number, y: number, z: number, h: number, r = 0.16, mat:
   g.add(base);
   const shaft = cyl(g, r * 0.88, r, h, 10, mat, x, y + 0.26 + h / 2, z);
   shaft.castShadow = true;
+  markSight(shaft);
   box(g, r * 3.2, 0.16, r * 3.2, MAT.woodDark(), x, y + 0.26 + h + 0.08, z);
   box(g, r * 2.4, 0.14, r * 2.4, MAT.wood(), x, y + 0.26 + h + 0.22, z);
 }
@@ -152,7 +154,8 @@ function brickWall(g: G, x: number, y: number, z: number, w: number, h: number, 
   for (let i = 0; i < n; i++) {
     const hh = row - 0.035;
     const cc = c.clone().offsetHSL(0, 0, (i % 2 === 0 ? 0.012 : -0.018) + rand(-0.008, 0.008));
-    box(g, w, hh, d, new THREE.MeshStandardMaterial({ color: cc, roughness: 0.95, flatShading: true }), x, y + (i + 0.5) * row, z, ry);
+    const brick = box(g, w, hh, d, new THREE.MeshStandardMaterial({ color: cc, roughness: 0.95, flatShading: true }), x, y + (i + 0.5) * row, z, ry);
+    if (Math.max(w, d) >= 3) markSight(brick, "wall");
   }
 }
 
@@ -964,10 +967,10 @@ export function buildCapitalCity(root: G, col: CollisionWorld): CapitalOut {
     post(-2.6, 8.4);
     post(2.6, 8.4);
     post(6.6, 7.6);
-    box(g, 15.2, 0.7, 1.0, MAT.red(), px, 8.5, pz);
-    box(g, 15.2, 0.55, 1.0, MAT.redDark(), px, 7.0, pz);
-    box(g, 5.4, 1.5, 0.22, MAT.woodDark(), px, 7.8, pz + 0.55);
-    box(g, 4.8, 1.1, 0.06, MAT.gold(), px, 7.8, pz + 0.68);
+    markSight(box(g, 15.2, 0.7, 1.0, MAT.red(), px, 8.5, pz));
+    markSight(box(g, 15.2, 0.55, 1.0, MAT.redDark(), px, 7.0, pz));
+    markSight(box(g, 5.4, 1.5, 0.22, MAT.woodDark(), px, 7.8, pz + 0.55));
+    markSight(box(g, 4.8, 1.1, 0.06, MAT.gold(), px, 7.8, pz + 0.68));
     for (let i = -7; i <= 7; i += 1.0) box(g, 0.3, 0.26, 0.6, MAT.wood(), px + i, 8.05, pz + 0.4);
     gableRoof(g, px, 8.86, pz, 16.2, 3.0, 1.5, 0x34635e);
     gableRoof(g, px - 8.6, 7.9, pz, 4.0, 2.4, 1.1, 0x34635e);
@@ -1036,7 +1039,7 @@ export function buildCapitalCity(root: G, col: CollisionWorld): CapitalOut {
     c2.position.set(x + 0.4 * s, 4.5 * s, z - 0.3 * s);
     const c3 = new THREE.Mesh(new THREE.IcosahedronGeometry(0.8 * s, 0), MAT.leaf());
     c3.position.set(x - 0.7 * s, 4.1 * s, z + 0.5 * s);
-    [c1, c2, c3].forEach((c) => { c.castShadow = true; g.add(c); });
+    [c1, c2, c3].forEach((c) => { c.castShadow = true; markSight(c); g.add(c); });
     col.addCircle(x, z, 0.42 * s);
     block(x, z, 1.6 * s, 1.6 * s);
   };

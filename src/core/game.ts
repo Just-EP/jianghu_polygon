@@ -7,6 +7,7 @@ import { FXAAShader } from "three/examples/jsm/shaders/FXAAShader.js";
 import { OutputPass } from "three/examples/jsm/postprocessing/OutputPass.js";
 
 import { Environment } from "./world";
+import { OrbitCamera, hitGround, type CameraPreset } from "./camera";
 import { SceneManager, CAPITAL_DUMMY_POINTS, DUMMY_POINTS, type Interactable, type SceneId } from "./scene";
 import { Effects, RibbonTrail } from "./effects";
 import { Player } from "./player";
@@ -22,7 +23,7 @@ import {
 import { WEAPONS, RARITY, type WeaponId, type Rarity } from "./palette";
 import { basicAttack, castUltimate, releaseArrow, swapWeapon } from "./skills";
 import { createArrowGeometry, createShurikenGeometry, createClawHeadGeometry } from "./meshFactory";
-import { clamp, damp, rand, terrainHeight, TAU } from "./mathx";
+import { damp, rand, TAU } from "./mathx";
 import {
   addExp, applySave, clearMirror, clearSave, migrateSave, newGameState, readMirror, rpgStore,
   saveGame, saveMirror, questKill, sceneName,
@@ -71,9 +72,9 @@ export interface Mover {
   update: (dt: number) => boolean;
 }
 
-const CAM_OFFSET = new THREE.Vector3(13.5, 17.5, 13.5);
 /** 黑风寨主出生点（峡谷祭坛前） */
 const BOSS_POINT = new THREE.Vector3(2.2, 0, -20);
+const TARGET_RANGE = 17;
 /** 大殿本身有碰撞，禅师立于殿前。 */
 const TEMPLE_BOSS_POINT = new THREE.Vector3(0, 0, -32);
 
@@ -110,7 +111,12 @@ export class Game {
   time = 0;
   hitstop = 0;
   shake = 0;
-  paused = true;
+  private _paused = true;
+  get paused() { return this._paused; }
+  set paused(value: boolean) {
+    if (value) this.cancelInput();
+    this._paused = value;
+  }
   started = false;
   traveling = false;
   /** 当前登录账号（由 AuthUI 写入，仅用于界面展示） */
@@ -129,7 +135,8 @@ export class Game {
   stealthActive = 0;
   private stealthOn = false;
 
-  aimPoint = new THREE.Vector3(0, 0, 6);
+  aimPoint: THREE.Vector3 | null = null;
+  private groundHit = new THREE.Vector3();
   aimAngle = 0;
   private dbgZone = 0;
   trail: RibbonTrail;
@@ -144,16 +151,12 @@ export class Game {
   private chainDummy = new THREE.Object3D();
 
   private keys = new Set<string>();
-  private mouse = new THREE.Vector2(0, 0);
-  private ndc = new THREE.Vector2(0, 0);
+  private orbitDrag: { button: number; x: number; y: number } | null = null;
+  private ndc = new THREE.Vector2();
   private raycaster = new THREE.Raycaster();
-  private groundPlane = new THREE.Plane(new THREE.Vector3(0, 1, 0), 0);
+  readonly orbit = new OrbitCamera();
   leftDown = false;
-  private camPos = new THREE.Vector3();
-  private camLook = new THREE.Vector3();
-  private cameraTarget = new THREE.Vector3();
-  private zoom = 1;
-  private camZoomDyn = 1;
+  private steadyEye = new THREE.Vector3();
   clock = new THREE.Clock();
   private onResize = () => this.resize();
 
@@ -182,8 +185,6 @@ export class Game {
     this.renderer.outputColorSpace = THREE.SRGBColorSpace;
 
     this.camera = new THREE.PerspectiveCamera(44, window.innerWidth / window.innerHeight, 0.1, 420);
-    this.camera.position.copy(CAM_OFFSET);
-    this.camera.lookAt(0, 1, 0);
 
     this.composer = new EffectComposer(this.renderer);
     this.composer.addPass(new RenderPass(this.scene, this.camera));
@@ -226,8 +227,7 @@ export class Game {
 
     this.bindInput();
     window.addEventListener("resize", this.onResize);
-    this.camera.position.copy(this.player.pos).add(CAM_OFFSET);
-    this.camPos.copy(this.camera.position);
+    this.snapCamera();
     this.ui.renderWeaponSlots();
     this.panels.syncHud();
 
@@ -261,14 +261,28 @@ export class Game {
   }
 
   /* ---------------- 输入 ---------------- */
+  private endOrbit() {
+    this.orbitDrag = null;
+    this.renderer.domElement.classList.remove("orbiting");
+  }
+
+  private cancelInput() {
+    this.keys.clear();
+    this.endOrbit();
+    this.leftDown = false;
+    this.player.drawing = false;
+    this.player.drawT = 0;
+  }
+
   private bindInput() {
+    // Option 组合键会改变 e.key（如 W → ∑），松键仍须解除同一个移动键。
+    const key = (e: KeyboardEvent) => /^Key[WASD]$/.test(e.code) ? e.code[3].toLowerCase() : e.key.toLowerCase();
     window.addEventListener("keydown", (e) => {
       // 输入法组合中 / 焦点在输入框：一律放行，交给浏览器处理
       if (e.isComposing || isTypeField(e.target)) return;
-      const k = e.key.toLowerCase();
-      if (["w", "a", "s", "d", " ", "tab", "b", "f", "1", "2", "escape", "c"].includes(k)) e.preventDefault();
-      if (this.keys.has(k) && k !== "tab") return;
-      this.keys.add(k);
+      const k = key(e);
+      if (["w", "a", "s", "d", " ", "tab", "b", "f", "1", "2", "escape", "c", "home"].includes(k)) e.preventDefault();
+      if (this.traveling || (e.repeat && k !== "tab")) return;
 
       if (!this.started) {
         if (k === "enter" || k === " ") this.start(false);
@@ -277,6 +291,12 @@ export class Game {
 
       if (this.paused) {
         if (this.player.dead) return;
+        if (k === "home" && this.panels.isMenuOpen()) {
+          this.setCamera("classic");
+          this.panels.closeAll();
+          return;
+        }
+        if (k === "m" && this.panels.isMapOpen()) { this.panels.closeAll(); return; }
         if (k === "escape") { this.panels.closeAll(); return; }
         if (k === "b") {
           if (this.ui.isBagOpen()) { this.ui.closeInventory(); this.panels.closeAll(); }
@@ -293,6 +313,12 @@ export class Game {
         return;
       }
 
+      if (["w", "a", "s", "d"].includes(k)) this.keys.add(k);
+      if (k === "home") { this.setCamera("classic"); return; }
+      if (k === "j" || k === "e") {
+        if (this.orbitDrag) return;
+        this.updateAim();
+      }
       if (k === "tab") { swapWeapon(this); this.basicCd = Math.max(this.basicCd, 0.2); }
       if (k === "f3") { this.dbgEl?.classList.toggle("hidden"); }
       if (k === " ") {
@@ -376,8 +402,8 @@ export class Game {
       if (k === "f2" && import.meta.env.DEV) {
         // 调试：镜头远近切换（便于近看兵器/角色）
         const zs = [1, 0.34, 0.16];
-        const i = zs.findIndex((z) => Math.abs(z - this.zoom) < 0.02);
-        this.zoom = zs[(i + 1) % zs.length];
+        const i = zs.findIndex((z) => Math.abs(z - this.orbit.zoom) < 0.02);
+        this.orbit.zoom = zs[(i + 1) % zs.length];
       }
       if (k === "f12" && import.meta.env.DEV) {
         // 碰撞回归自测：塞进障碍内部，下一帧应被推出
@@ -397,7 +423,14 @@ export class Game {
       }
     });
 
-    window.addEventListener("keyup", (e) => this.keys.delete(e.key.toLowerCase()));
+    window.addEventListener("keyup", (e) => {
+      this.keys.delete(key(e));
+      if (e.key === "Alt" && this.orbitDrag?.button === 0) this.endOrbit();
+    });
+    window.addEventListener("blur", () => this.cancelInput());
+    document.addEventListener("visibilitychange", () => {
+      if (document.hidden) this.cancelInput();
+    });
 
     const canvas = this.renderer.domElement;
     // 全局屏蔽右键菜单 / 右键手势（右键留给绝学）
@@ -422,19 +455,40 @@ export class Game {
       if (!isTypeField(e.target)) e.preventDefault();
     });
 
+    const point = (e: MouseEvent) => {
+      this.ndc.set(e.clientX / window.innerWidth * 2 - 1, 1 - e.clientY / window.innerHeight * 2);
+    };
     canvas.addEventListener("mousemove", (e) => {
-      this.mouse.set(e.clientX, e.clientY);
-      this.ndc.set((e.clientX / window.innerWidth) * 2 - 1, -(e.clientY / window.innerHeight) * 2 + 1);
+      if (this.paused || this.traveling) return;
+      point(e);
+      const drag = this.orbitDrag;
+      if (!drag) return;
+      if (drag.button === 0 ? !e.altKey || !(e.buttons & 1) : !(e.buttons & 4)) {
+        this.endOrbit();
+        return;
+      }
+      this.orbit.rotate(e.clientX - drag.x, e.clientY - drag.y);
+      drag.x = e.clientX;
+      drag.y = e.clientY;
+    });
+    canvas.addEventListener("mouseleave", () => {
+      if (this.orbitDrag) this.endOrbit();
     });
 
     canvas.addEventListener("mousedown", (e) => {
-      // 点回画布即从输入框取回焦点，避免操作完输入框后 WASD 仍被吃掉
       const active = document.activeElement as HTMLElement | null;
       if (active && isTypeField(active)) active.blur();
-      // 右键起手即吃掉默认行为，避免浏览器把「按住右键 + 位移」识别成右键拖拽/菜单
-      if (e.button === 2) e.preventDefault();
-      if (!this.started || this.paused) return;
+      if (e.button === 1 || e.button === 2 || e.altKey) e.preventDefault();
+      if (!this.started || this.paused || this.traveling || this.orbitDrag) return;
+      point(e);
+      if (e.button === 1 || (e.button === 0 && e.altKey)) {
+        if (this.leftDown) return;
+        this.orbitDrag = { button: e.button, x: e.clientX, y: e.clientY };
+        canvas.classList.add("orbiting");
+        return;
+      }
       this.pointerDowns++;
+      this.updateAim();
       if (e.button === 2) {
         castUltimate(this);
       } else if (e.button === 0) {
@@ -450,7 +504,8 @@ export class Game {
 
     canvas.addEventListener("click", (e) => {
       // 鼠标按下和松开已处理攻击；这里只接键盘或程序触发的点击。
-      if (!this.started || this.paused || e.detail > 0) return;
+      if (!this.started || this.paused || this.traveling || this.orbitDrag || e.altKey || e.detail > 0) return;
+      this.updateAim();
       this.pointerDowns++;
       if (this.weaponId === "bow") {
         this.player.drawing = true;
@@ -462,15 +517,21 @@ export class Game {
     });
 
     window.addEventListener("mouseup", (e) => {
-      if (e.button === 0) {
-        this.leftDown = false;
-        if (this.player.drawing) releaseArrow(this);
+      if (this.orbitDrag?.button === e.button) this.endOrbit();
+      if (e.button !== 0 || !this.leftDown) return;
+      this.leftDown = false;
+      if (this.player.drawing) {
+        point(e);
+        this.updateAim();
+        releaseArrow(this);
       }
     });
 
     canvas.addEventListener("wheel", (e) => {
-      this.zoom = clamp(this.zoom + Math.sign(e.deltaY) * 0.07, 0.42, 1.5);
-    }, { passive: true });
+      if (!this.started || this.paused || this.traveling) return;
+      e.preventDefault();
+      this.orbit.wheel(e.deltaY);
+    }, { passive: false });
 
     document.getElementById("respawn-btn")!.addEventListener("click", () => void this.respawn());
     // 开始 / 继续 由 AuthUI 接管，这里不再重复绑定
@@ -486,18 +547,10 @@ export class Game {
   }
 
   private moveVector() {
-    const fwd = new THREE.Vector3();
-    this.camera.getWorldDirection(fwd);
-    fwd.y = 0;
-    fwd.normalize();
-    const right = new THREE.Vector3().crossVectors(fwd, new THREE.Vector3(0, 1, 0)).normalize();
-    const v = new THREE.Vector3();
-    if (this.keys.has("w")) v.add(fwd);
-    if (this.keys.has("s")) v.sub(fwd);
-    if (this.keys.has("a")) v.sub(right);
-    if (this.keys.has("d")) v.add(right);
-    if (v.lengthSq() > 1) v.normalize();
-    return v;
+    return this.orbit.direction(
+      Number(this.keys.has("d")) - Number(this.keys.has("a")),
+      Number(this.keys.has("w")) - Number(this.keys.has("s"))
+    ).normalize();
   }
 
   /* ---------------- 流程 ---------------- */
@@ -539,14 +592,35 @@ export class Game {
     this.panels.syncHud();
   }
 
+  setCamera(preset: CameraPreset) {
+    this.endOrbit();
+    this.orbit.select(preset, this.player.facing);
+    this.snapCamera();
+  }
+
   private snapCamera() {
-    this.cameraTarget.copy(this.player.pos).addScaledVector(CAM_OFFSET, this.zoom * this.camZoomDyn);
-    this.camPos.copy(this.cameraTarget);
-    this.camera.position.copy(this.camPos);
-    this.camera.lookAt(this.player.pos.clone().setY(this.player.pos.y + 1.1));
+    this.shake = 0;
+    const pos = this.player.pos;
+    pos.y = this.scenes.groundAt(pos.x, pos.z);
+    this.updateAim(0, true);
+    this.scenes.sight.update(this.camera.position, this.player.pos, this.player.jumpY, 0);
+  }
+
+  /** 鼠标事件也可能在两帧之间出招，始终用本次操作的镜头和指针。 */
+  private updateAim(dt = 0, snap = false) {
+    const boss = this.enemies.boss;
+    const inBattle = boss && boss.pos.distanceToSquared(this.player.pos) < TARGET_RANGE ** 2;
+    const scale = (inBattle ? 1.16 : 1) * (this.previewMode ? 0.6 : 1);
+    this.orbit.place(this.camera, this.player.pos, scale, dt, this.scenes.sight, snap);
+    this.raycaster.setFromCamera(this.ndc, this.camera);
+    this.aimPoint = hitGround(this.raycaster.ray, this.scenes, this.groundHit);
+    if (!this.aimPoint || this.orbitDrag) return;
+    const dx = this.aimPoint.x - this.player.pos.x, dz = this.aimPoint.z - this.player.pos.z;
+    if (dx * dx + dz * dz > 1e-6) this.aimAngle = Math.atan2(dx, dz);
   }
 
   private clearCombat() {
+    this.cancelInput();
     this.enemies.clear();
     this.projectiles.clear();
     this.loot.clear();
@@ -561,8 +635,7 @@ export class Game {
     this.chain.count = 0;
     if (this.player.weapon) this.player.weapon.group.visible = true;
     this.player.leap = null;
-    this.player.jumpY = this.player.dashing = this.player.drawT = 0;
-    this.player.drawing = false;
+    this.player.jumpY = this.player.dashing = 0;
     this.player.anim = "none";
     (this.player.rig.aura.material as THREE.Material).opacity = 0;
   }
@@ -572,6 +645,7 @@ export class Game {
     if (this.traveling || this.scenes.current === id) return;
     const from = this.scenes.current;
     this.traveling = true;
+    this.cancelInput();
     this.panels.closeAll();
     await this.panels.fadeOut();
 
@@ -1140,13 +1214,7 @@ export class Game {
 
     this.time += dt;
 
-    this.raycaster.setFromCamera(this.ndc, this.camera);
-    this.groundPlane.constant = -this.player.pos.y;
-    const hit = new THREE.Vector3();
-    if (this.raycaster.ray.intersectPlane(this.groundPlane, hit)) {
-      this.aimPoint.copy(hit);
-    }
-    this.aimAngle = Math.atan2(this.aimPoint.x - this.player.pos.x, this.aimPoint.z - this.player.pos.z);
+    this.updateAim(raw);
 
     this.ultCd = Math.max(0, this.ultCd - dt);
     this.basicCd = Math.max(0, this.basicCd - dt);
@@ -1222,21 +1290,8 @@ export class Game {
     this.env.update(dt);
     this.scenes.update(dt);
 
-    const zoomMul = (this.enemies.boss ? 1.16 : 1) * (this.previewMode ? 0.6 : 1);
-    this.camZoomDyn = damp(this.camZoomDyn, zoomMul, 1.6, raw);
-    this.cameraTarget.copy(this.player.pos).addScaledVector(CAM_OFFSET, this.zoom * this.camZoomDyn);
-    this.camPos.x = damp(this.camPos.x, this.cameraTarget.x, 7, raw);
-    this.camPos.y = damp(this.camPos.y, this.cameraTarget.y, 7, raw);
-    this.camPos.z = damp(this.camPos.z, this.cameraTarget.z, 7, raw);
     this.shake = Math.max(0, this.shake - raw * 2.4);
-    const sh = this.shake * this.shake * 0.55;
-    this.camera.position.set(
-      this.camPos.x + rand(-sh, sh),
-      this.camPos.y + rand(-sh, sh) * 0.6,
-      this.camPos.z + rand(-sh, sh)
-    );
-    this.camLook.copy(this.player.pos).setY(this.player.pos.y + 1.1);
-    this.camera.lookAt(this.camLook);
+    this.scenes.sight.update(this.camera.position, this.player.pos, this.player.jumpY, raw);
 
     this.ui.update(dt);
     this.panels.syncHud();
@@ -1259,11 +1314,11 @@ export class Game {
   /** 精英 / 头目血条（含韧性） */
   private updateTargetBar() {
     let best: Enemy | null = null;
-    let bd = 17;
+    let bd = TARGET_RANGE;
     for (const e of this.enemies.alive()) {
       if (!e.elite && !e.boss) continue;
       const d = Math.hypot(e.pos.x - this.player.pos.x, e.pos.z - this.player.pos.z);
-      if (e.boss && d < 17) { best = e; break; }
+      if (e.boss && d < TARGET_RANGE) { best = e; break; }
       if (d < bd) { bd = d; best = e; }
     }
     if (!best) {
@@ -1338,7 +1393,19 @@ export class Game {
   }
 
   private render() {
+    if (this.shake <= 0 || this.paused) {
+      this.composer.render();
+      return;
+    }
+    // 震屏只平移渲染机位，不参与瞄准、移动和导览。
+    const sh = this.shake ** 2 * 0.55 * Math.min(1, this.orbit.zoom);
+    this.steadyEye.copy(this.camera.position);
+    this.camera.position.x += rand(-sh, sh);
+    this.camera.position.y += rand(-sh, sh) * 0.6;
+    this.camera.position.z += rand(-sh, sh);
     this.composer.render();
+    this.camera.position.copy(this.steadyEye);
+    this.camera.updateMatrixWorld();
   }
 
   init() {
