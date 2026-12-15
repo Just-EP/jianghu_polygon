@@ -38,7 +38,7 @@ export class GeoBuilder {
     rot: V3 = [0, 0, 0],
     scale: V3 | number = 1
   ) {
-    const g = geo.toNonIndexed();
+    const g = geo.index ? geo.toNonIndexed() : geo;
     const m = new THREE.Matrix4();
     const q = new THREE.Quaternion().setFromEuler(new THREE.Euler(rot[0], rot[1], rot[2]));
     const s = typeof scale === "number" ? new THREE.Vector3(scale, scale, scale) : new THREE.Vector3(...scale);
