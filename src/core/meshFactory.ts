@@ -671,8 +671,30 @@ export type MinionKind =
   | "bandit" | "wolf" | "archer" | "elite" | "brigand" | "crossbow" | "judge"
   | "monk" | "taoist" | "bronze";
 
-export function createMinionGeometry(kind: MinionKind): THREE.BufferGeometry {
-  const b = new GeoBuilder();
+// 小怪每种只建一副骨架，逐个写入实例矩阵；首领直接渲染同样的关节层级。
+function enemyRig(waist: number, shoulder: number, width: number, reach: number, depth: number) {
+  const root = new THREE.Group();
+  const joint = (parent: THREE.Group, x = 0, y = 0, z = 0) => {
+    const node = new THREE.Group();
+    node.position.set(x, y, z);
+    node.rotation.order = "YXZ";
+    parent.add(node);
+    return node;
+  };
+  const body = joint(root, 0, waist);
+  const armR = joint(body, width, shoulder - waist, depth);
+  const armL = joint(body, -width, shoulder - waist, depth);
+  return { root, waist, body, armR, armL, skirt: joint(root), legR: joint(root), legL: joint(root),
+    handR: joint(armR, 0, -reach), handL: joint(armL, 0, -reach) };
+}
+
+export type EnemyRig = ReturnType<typeof enemyRig>;
+
+export function createMinionRig(kind: MinionKind): EnemyRig {
+  const b = new GeoBuilder(), lower = new GeoBuilder();
+  const heavy = kind === "judge" || kind === "elite" || kind === "bronze";
+  const rig = enemyRig(0.86, 1.32, heavy ? 0.34 : 0.26, 0.5, 0.03);
+  const mat = LPVertex({ roughness: 0.9 });
 
   if (kind === "wolf") {
     const fur = 0x6a6255;
@@ -686,7 +708,8 @@ export function createMinionGeometry(kind: MinionKind): THREE.BufferGeometry {
       b.add(new THREE.BoxGeometry(0.05, 0.05, 0.03), 0xff5b3c, [s * 0.09, 0.78, 0.83]);
     }
     b.add(new THREE.ConeGeometry(0.1, 0.6, 3), fur, [0, 0.78, -0.62], [-0.9, 0, 0]);
-    return b.build();
+    rig.root.add(new THREE.Mesh(b.build(), mat));
+    return rig;
   }
 
   const robeColor =
@@ -705,20 +728,19 @@ export function createMinionGeometry(kind: MinionKind): THREE.BufferGeometry {
     kind === "monk" ? 0xc9a04e :
     kind === "taoist" ? 0x7a4a8a :
     kind === "bronze" ? 0xc8a050 : 0xa8443e;
-  const heavy = kind === "judge" || kind === "elite" || kind === "bronze";
   const gold = kind === "bronze" ? 0xffd478 : 0xe0b574;
   const dark = kind === "bronze" ? 0x603c1d : 0x202232;
   const belt = kind === "taoist" ? 0xbd95ff : trim;
   // 锥裙改为分层下摆，腰部与肩部有独立轮廓。
-  b.add(new THREE.CylinderGeometry(0.21, 0.346, 0.57, 8), robeColor, [0, 0.58, 0]);
-  b.add(new THREE.CylinderGeometry(0.334, 0.35, 0.042, 8), belt, [0, 0.313, 0]);
+  lower.add(new THREE.CylinderGeometry(0.21, 0.346, 0.57, 8), robeColor, [0, 0.58, 0]);
+  lower.add(new THREE.CylinderGeometry(0.334, 0.35, 0.042, 8), belt, [0, 0.313, 0]);
   b.add(new THREE.CylinderGeometry(heavy ? 0.348 : 0.264, 0.208, 0.48, 8), robeColor, [0, 1.12, 0]);
   b.add(new THREE.CylinderGeometry(0.25, 0.25, 0.125, 8), dark, [0, 0.895, 0]);
   b.add(new THREE.OctahedronGeometry(0.081), gold, [0, 0.89, 0.246]);
   for (const side of [-1, 1]) {
     b.add(new THREE.BoxGeometry(0.071, 0.43, 0.043), heavy ? gold : 0xe3cfaf,
       [side * 0.084, 1.15, 0.211], [0.09, 0, -side * 0.46]);
-    b.add(new THREE.BoxGeometry(0.109, 0.46, 0.031), belt,
+    lower.add(new THREE.BoxGeometry(0.109, 0.46, 0.031), belt,
       [side * 0.091, 0.632, 0.287], [-0.23, 0, side * 0.21]);
     if (heavy) {
       for (let j = 0; j < 2; j++) {
@@ -789,93 +811,86 @@ export function createMinionGeometry(kind: MinionKind): THREE.BufferGeometry {
     if (!["judge","bronze","taoist"].includes(kind)) {
       b.add(new THREE.BoxGeometry(0.084, 0.026, 0.032), dark, [s * 0.063, 1.49, 0.139], [0, 0, s * 0.18]);
     }
-    b.add(new THREE.CylinderGeometry(0.09, 0.112, 0.406, 6), robeColor,
-      [s * 0.29, 1.164, 0.056], [-0.36, 0, s * 0.23]);
-    b.add(new THREE.CylinderGeometry(0.116, 0.114, 0.058, 6), heavy ? gold : belt,
-      [s * 0.33, 0.999, 0.116], [-0.36, 0, s * 0.23]);
-    b.add(new THREE.IcosahedronGeometry(0.098), heavy ? dark : 0xbe8759, [s * 0.342, 0.922, 0.145]);
-    b.add(new THREE.BoxGeometry(0.135, 0.32, 0.142), dark, [s * 0.138, 0.212, s * 0.065]);
-    b.add(new THREE.BoxGeometry(0.158, 0.126, 0.247), dark, [s * 0.14, 0.064, s * 0.065 + 0.044]);
+    const arm = new GeoBuilder(), leg = new GeoBuilder();
+    arm.add(new THREE.CylinderGeometry(0.1, 0.115, 0.46, 6), robeColor, [0, -0.21, 0]);
+    arm.add(new THREE.CylinderGeometry(0.12, 0.115, 0.063, 6), heavy ? gold : belt, [0, -0.406, 0]);
+    arm.add(new THREE.IcosahedronGeometry(kind === "bronze" ? 0.17 : 0.098),
+      kind === "bronze" ? gold : heavy ? dark : 0xbe8759, [0, -0.5, 0]);
+    leg.add(new THREE.BoxGeometry(0.135, 0.43, 0.142), dark, [s * 0.138, 0.277, 0]);
+    leg.add(new THREE.BoxGeometry(0.158, 0.126, 0.247), dark, [s * 0.14, 0.064, 0.044]);
+    (s > 0 ? rig.armR : rig.armL).add(new THREE.Mesh(arm.build(), mat));
+    (s > 0 ? rig.legR : rig.legL).add(new THREE.Mesh(leg.build(), mat));
   }
-  // 兵器
+  // 以手心为原点，独立转腕，举手时道具不随袖子翻到背面。
+  const prop = new GeoBuilder();
   if (kind === "brigand") {
-    // 双持弯刀
-    for (const s2 of [-1, 1]) {
-      b.add(new THREE.BoxGeometry(0.075, 0.72, 0.022), 0xb9c0c8,
-        [s2 * 0.42, 1.28, 0.1], [0.18, 0, s2 * 0.3]);
-      b.add(new THREE.CylinderGeometry(0.032, 0.028, 0.2, 4), 0x4a3a2c, [s2 * 0.36, 0.94, 0.02], [0.18, 0, s2 * 0.3]);
-    }
-  } else if (kind === "crossbow") {
-    // 弩：横臂 + 弩身 + 机括
-    b.add(new THREE.BoxGeometry(0.62, 0.05, 0.07), 0x5a4832, [0.0, 1.2, 0.28]);
-    b.add(new THREE.BoxGeometry(0.09, 0.36, 0.09), 0x3f3428, [0.0, 1.02, 0.2], [0.3, 0, 0]);
-    b.add(new THREE.BoxGeometry(0.5, 0.024, 0.02), 0xd8cdb4, [0.0, 1.24, 0.24]);
-    b.add(new THREE.ConeGeometry(0.035, 0.18, 4), 0xb9c0c8, [0.0, 0.98, 0.42], [Math.PI / 2, 0, 0]);
-  } else if (kind === "judge") {
-    // 长戟 + 肩甲
-    b.add(new THREE.CylinderGeometry(0.05, 0.055, 2.1, 5), 0x4a3a2c, [0.4, 1.5, 0.05], [0, 0, -0.12]);
-    b.add(new THREE.BoxGeometry(0.1, 0.62, 0.035), 0xc6ccd2, [0.52, 2.42, 0.05], [0, 0, -0.12]);
-    b.add(new THREE.ConeGeometry(0.07, 0.26, 4), 0xd8dde3, [0.6, 2.8, 0.05], [0, 0, -0.12]);
-    for (const s2 of [-1, 1]) {
-      b.add(new THREE.ConeGeometry(0.2, 0.2, 4), 0x5a545c, [s2 * 0.3, 1.42, 0], [0, 0, s2 * Math.PI / 2]);
-    }
-  } else if (kind === "archer") {
-    b.add(new THREE.TorusGeometry(0.3, 0.022, 3, 8, Math.PI * 1.1), 0x6b4a2e, [0.36, 1.02, 0], [0, 0.5, 0]);
-  } else if (kind === "monk") {
-    // 齐眉长棍（横持）
-    b.add(new THREE.CylinderGeometry(0.045, 0.045, 2.0, 6), 0x5a4228, [0, 1.16, 0.22], [0, 0, Math.PI / 2]);
-    b.add(new THREE.TorusGeometry(0.055, 0.014, 4, 8), 0xc9a04e, [0.62, 1.16, 0.22], [0, Math.PI / 2, 0]);
-    b.add(new THREE.TorusGeometry(0.055, 0.014, 4, 8), 0xc9a04e, [-0.62, 1.16, 0.22], [0, Math.PI / 2, 0]);
-  } else if (kind === "taoist") {
-    // 符箓（悬于身前）
-    b.add(new THREE.BoxGeometry(0.16, 0.26, 0.012), 0xe8dcc0, [0.3, 1.24, 0.38], [0.1, 0.2, 0]);
-    b.add(new THREE.BoxGeometry(0.05, 0.2, 0.014), 0x8a3a3a, [0.3, 1.24, 0.386], [0.1, 0.2, 0]);
-    b.add(new THREE.CylinderGeometry(0.03, 0.03, 0.7, 4), 0x4a3a2c, [-0.3, 1.2, 0.1], [0, 0, 0.12]);
+    prop.add(new THREE.BoxGeometry(0.087, 0.75, 0.036), 0xb9c0c8, [0, 0.44, 0]);
+    prop.add(new THREE.CylinderGeometry(0.034, 0.031, 0.3, 5), 0x4a3a2c);
+    prop.add(new THREE.BoxGeometry(0.24, 0.05, 0.064), gold, [0, 0.12, 0]);
+    const pair = prop.build().rotateX(Math.PI / 2);
+    rig.handL.add(new THREE.Mesh(pair, mat));
+    rig.handR.add(new THREE.Mesh(pair, mat));
   } else if (kind === "bronze") {
-    // 铜拳 + 肩甲
-    for (const s2 of [-1, 1]) {
-      b.add(new THREE.BoxGeometry(0.18, 0.2, 0.2), 0xb08a3a, [s2 * 0.3, 0.98, 0.08]);
-      b.add(new THREE.ConeGeometry(0.2, 0.22, 4), 0x8a6a2e, [s2 * 0.32, 1.4, 0], [0, 0, s2 * Math.PI / 2]);
-    }
     b.add(new THREE.BoxGeometry(0.42, 0.34, 0.3), 0x9a7a30, [0, 1.1, 0]);
-  } else if (kind === "elite") {
-    b.add(new THREE.CylinderGeometry(0.045, 0.05, 1.3, 5), 0x6d5a3f, [-0.34, 1.3, 0.1], [0, 0, 0.35]);
-    b.add(new THREE.BoxGeometry(0.1, 0.7, 0.03), 0xbfc6cc, [-0.56, 1.85, 0.1], [0, 0, 0.35]);
-    for (const s of [-1, 1]) b.add(new THREE.ConeGeometry(0.09, 0.18, 4), 0x5a5048, [s * 0.28, 1.38, 0]);
+    for (const s of [-1, 1]) b.add(new THREE.ConeGeometry(0.2, 0.22, 4), 0x8a6a2e, [s * 0.32, 1.4, 0], [0, 0, s * Math.PI / 2]);
   } else {
-    b.add(new THREE.CylinderGeometry(0.035, 0.04, 1.0, 4), 0x6b4a2e, [0.36, 1.1, 0.05], [0.3, 0, 0.2]);
-    b.add(new THREE.BoxGeometry(0.07, 0.5, 0.02), 0xa8b0b8, [0.44, 1.6, 0.28], [0.3, 0, 0.2]);
+    if (kind === "archer") {
+      prop.add(new THREE.TorusGeometry(0.42, 0.028, 4, 12, Math.PI), 0x9e6738, [0, -0.36, 0], [0, Math.PI / 2, 0]);
+      prop.add(new THREE.BoxGeometry(0.012, 0.012, 0.84), 0xf5deb5, [0, -0.36, 0]);
+    } else if (kind === "crossbow") {
+      prop.add(new THREE.BoxGeometry(0.72, 0.072, 0.07), 0x935f38, [0, 0.23, 0]);
+      prop.add(new THREE.BoxGeometry(0.1, 0.63, 0.1), 0x3f3428, [0, 0.08, 0]);
+      prop.add(new THREE.BoxGeometry(0.65, 0.022, 0.023), 0xd8cdb4, [0, 0.18, 0]);
+      prop.add(new THREE.ConeGeometry(0.044, 0.19, 4), 0xb9c0c8, [0, 0.42, 0]);
+    } else if (kind === "taoist") {
+      prop.add(new THREE.BoxGeometry(0.175, 0.021, 0.32), 0xffdf8b, [0, 0.1, 0]);
+      prop.add(new THREE.BoxGeometry(0.05, 0.026, 0.24), 0x982737, [0, 0.1, 0]);
+      rig.handL.add(new THREE.Mesh(new THREE.CylinderGeometry(0.03, 0.03, 0.7, 4), LP(0x4a3a2c)));
+    } else if (kind === "monk") {
+      prop.add(new THREE.CylinderGeometry(0.045, 0.045, 2, 6), 0x5a4228, [0, 0.48, 0]);
+      for (const y of [-0.42, 1.38]) prop.add(new THREE.CylinderGeometry(0.052, 0.052, 0.1, 6), gold, [0, y, 0]);
+    } else {
+      const long = kind === "judge", length = long ? 1.95 : heavy ? 1.38 : 1.06;
+      prop.add(new THREE.CylinderGeometry(0.047, 0.042, length, 5), 0x65432e, [0, length * 0.23, 0]);
+      prop.add(bladeGeometry({ length: length * 0.57, halfWidth: heavy ? 0.106 : 0.075, thickness: 0.04 }),
+        0xc6ccd2, [0, length * 0.46, 0]);
+      prop.add(new THREE.BoxGeometry(0.25, 0.054, 0.09), gold, [0, length * 0.46, 0]);
+      if (heavy) for (const s of [-1, 1]) b.add(new THREE.ConeGeometry(0.14, 0.23, 4), 0x5a545c, [s * 0.32, 1.42, 0]);
+    }
+    rig.handR.add(new THREE.Mesh(prop.build().rotateX(Math.PI / 2), mat));
   }
-  return b.build();
+  rig.body.add(new THREE.Mesh(b.build().translate(0, -rig.waist, 0), mat));
+  rig.skirt.add(new THREE.Mesh(lower.build(), mat));
+  return rig;
 }
 
-export interface BossRig {
-  root: THREE.Group;
-  armR: THREE.Group;
-  body: THREE.Group;
+export interface BossRig extends EnemyRig {
   glow: THREE.Mesh<THREE.RingGeometry, THREE.MeshBasicMaterial>;
   crest: THREE.Mesh<THREE.BufferGeometry, THREE.MeshStandardMaterial>;
   eyes: THREE.Mesh<THREE.BufferGeometry, THREE.MeshBasicMaterial>;
 }
 
 export function createBoss(variant: "judge" | "zen" = "judge"): BossRig {
-  const root = new THREE.Group(), body = new THREE.Group(), armR = new THREE.Group();
-  root.add(body);
+  const rig = enemyRig(1.29, 2.044, 0.81, 1, 0.144);
+  const { root, body, waist } = rig;
   const zen = variant === "zen";
   const gold = 0xffc56a, iron = 0x273047, red = 0xc83130, black = 0x1c1427;
   const robe = zen ? 0x653150 : 0x34243b;
   const trim = zen ? 0xef8030 : red;
   const b = new GeoBuilder(), wheel = new GeoBuilder(), face = new GeoBuilder();
   const steel = LPVertex({ roughness: 0.54, metalness: 0.24 });
-  // 八幅战裙、腰封、交领与分节臂甲。躯干、动态右臂各一批。
-  b.add(new THREE.CylinderGeometry(0.49, 0.92, 1.21, 10), robe, [0, 0.78, 0]);
-  b.add(new THREE.CylinderGeometry(0.906, 0.94, 0.085, 10), gold, [0, 0.193, 0]);
+  const lower = new GeoBuilder();
+  lower.add(new THREE.CylinderGeometry(0.49, 0.92, 1.21, 10), robe, [0, 0.78, 0]);
+  lower.add(new THREE.CylinderGeometry(0.906, 0.94, 0.085, 10), gold, [0, 0.193, 0]);
   b.add(new THREE.CylinderGeometry(0.7, 0.478, 0.94, 8), zen ? 0xb46c3f : iron, [0, 1.78, 0]);
   b.add(new THREE.CylinderGeometry(0.553, 0.597, 0.22, 10), black, [0, 1.29, 0]);
   b.add(new THREE.OctahedronGeometry(0.19), gold, [0, 1.27, 0.565]);
   for (const s of [-1, 1]) {
-    b.add(new THREE.BoxGeometry(0.38, 0.24, 0.53), black, [s * 0.41, 0.12, 0.14]);
-    b.add(new THREE.BoxGeometry(0.26, 1.04, 0.088), trim, [s * 0.237, 0.778, 0.694], [-0.34, 0, s * 0.19]);
+    const leg = new GeoBuilder();
+    leg.add(new THREE.BoxGeometry(0.38, 0.24, 0.53), black, [s * 0.41, 0.12, 0.14]);
+    leg.add(new THREE.BoxGeometry(0.31, 0.54, 0.31), black, [s * 0.41, 0.39, 0]);
+    (s > 0 ? rig.legR : rig.legL).add(new THREE.Mesh(leg.build(), steel));
+    lower.add(new THREE.BoxGeometry(0.26, 1.04, 0.088), trim, [s * 0.237, 0.778, 0.694], [-0.34, 0, s * 0.19]);
     b.add(new THREE.BoxGeometry(0.23, 1.02, 0.115), trim, [s * 0.215, 1.834, 0.54], [0.19, 0, -s * 0.51]);
     b.add(new THREE.BoxGeometry(0.052, 1, 0.13), gold, [s * 0.304, 1.834, 0.515], [0.19, 0, -s * 0.51]);
     const arm = new GeoBuilder();
@@ -890,20 +905,18 @@ export function createBoss(variant: "judge" | "zen" = "judge"): BossRig {
       b.add(new THREE.ConeGeometry(0.157, 0.71, 5), gold, [s * 1.012, 2.395, 0], [0, 0, -s * 0.89]);
       b.add(new THREE.BoxGeometry(0.7, 2.18, 0.094), red, [s * 0.6, 1.394, -0.81], [0.47, 0, s * 0.345]);
       if (s > 0) {
-        arm.add(new THREE.CylinderGeometry(0.066, 0.066, 0.94, 6), black, [0, -1, 0.06], [Math.PI / 2, 0, 0]);
-        arm.add(new THREE.BoxGeometry(0.79, 0.19, 0.116), gold, [0, -1, 0.4]);
-        arm.add(bladeGeometry({length: 2.16, halfWidth: 0.31, thickness: 0.11, curve:t=>t*t*0.4}), 0xa8bad0,
+        const prop = new GeoBuilder();
+        prop.add(new THREE.CylinderGeometry(0.066, 0.066, 0.94, 6), black, [0, -1, 0.06], [Math.PI / 2, 0, 0]);
+        prop.add(new THREE.BoxGeometry(0.79, 0.19, 0.116), gold, [0, -1, 0.4]);
+        prop.add(bladeGeometry({length: 2.16, halfWidth: 0.31, thickness: 0.11, curve:t=>t*t*0.4}), 0xa8bad0,
           [0, -1, 0.43], [Math.PI/2, 0, 0]);
-        arm.add(new THREE.ConeGeometry(0.104, 1.68, 4), red, [0.035, -1.11, 1.29], [Math.PI/2, 0.1, 0]);
+        prop.add(new THREE.ConeGeometry(0.104, 1.68, 4), red, [0.035, -1.11, 1.29], [Math.PI/2, 0.1, 0]);
+        rig.handR.add(new THREE.Mesh(prop.build().translate(0, 1, 0), steel));
       }
     } else {
       b.add(new THREE.IcosahedronGeometry(0.319), trim, [s * 0.615, 2.114, 0]);
     }
-    const node = s > 0 ? armR : new THREE.Group();
-    node.add(new THREE.Mesh(arm.build(), steel));
-    node.position.set(s * 0.81, 2.044, 0.144);
-    node.rotation.set(-0.43, 0, s * 0.21);
-    body.add(node);
+    (s > 0 ? rig.armR : rig.armL).add(new THREE.Mesh(arm.build(), steel));
     face.add(new THREE.BoxGeometry(0.166, 0.043, 0.068), 0xffffff, [s * 0.148, 2.59, 0.342], [0, 0, s * 0.225]);
   }
   b.add(new THREE.IcosahedronGeometry(0.377, 1), zen ? 0xd49563 : black, [0, 2.57, 0]);
@@ -943,7 +956,10 @@ export function createBoss(variant: "judge" | "zen" = "judge"): BossRig {
   crest.position.set(0, zen ? 2.426 : 2.8, zen ? -0.57 : 0.096);
   const eyes = new THREE.Mesh(face.build(), new THREE.MeshBasicMaterial({color: zen ? 0xffb335 : 0xff4025}));
   eyes.material.color.multiplyScalar(4);
-  body.add(new THREE.Mesh(b.build(), steel), crest, eyes);
+  crest.position.y -= waist;
+  eyes.position.y = -waist;
+  rig.skirt.add(new THREE.Mesh(lower.build(), steel));
+  body.add(new THREE.Mesh(b.build().translate(0, -waist, 0), steel), crest, eyes);
   const glow = new THREE.Mesh(
     new THREE.RingGeometry(1.0, 1.4, 32),
     new THREE.MeshBasicMaterial({ color: 0xff4a2a, transparent: true, opacity: 0, side: THREE.DoubleSide, depthWrite: false })
@@ -955,7 +971,7 @@ export function createBoss(variant: "judge" | "zen" = "judge"): BossRig {
   root.traverse((o) => { if ((o as THREE.Mesh).isMesh) o.castShadow = true; });
   root.scale.setScalar(1.3);
   glow.castShadow = false;
-  return { root, armR, body, glow, crest, eyes };
+  return { ...rig, glow, crest, eyes };
 }
 
 /* =======================================================================

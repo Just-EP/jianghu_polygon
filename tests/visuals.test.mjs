@@ -12,7 +12,8 @@ const { Effects } = await vite.ssrLoadModule("/src/core/effects.ts");
 const { basicAttack, castUltimate } = await vite.ssrLoadModule("/src/core/skills.ts");
 const { Player } = await vite.ssrLoadModule("/src/core/player.ts");
 const { equipItem, gameStore, makeItem } = await vite.ssrLoadModule("/src/core/items.ts");
-const { createArrowGeometry, createShurikenGeometry } = await vite.ssrLoadModule("/src/core/meshFactory.ts");
+const { createArrowGeometry, createShurikenGeometry, createBoss, createMinionRig } = await vite.ssrLoadModule("/src/core/meshFactory.ts");
+const { modelYaw, poseEnemy, strideAt } = await vite.ssrLoadModule("/src/core/enemyMotion.ts");
 const { ProjectileSystem } = await vite.ssrLoadModule("/src/core/combat.ts");
 const { altarHeight } = await vite.ssrLoadModule("/src/core/ProceduralProps.ts");
 const { WuxiaCharacterBuilder } = await vite.ssrLoadModule("/src/core/WuxiaCharacterBuilder.ts");
@@ -192,6 +193,77 @@ test("刀剑连挥沿两侧交替，命中帧对准木桩，收势不拖光", t 
     assert.ok(Math.abs(tip().x) < 0.8 && p.rig.body.position.z === 0, id);
     assert.deepEqual(p.pos, idle);
   }
+});
+
+function fighter(kind) {
+  return { kind, pos: new Vector3(), stride: strideAt(0, 0), y: 0, yaw: 0,
+    state: "chase", speed: 3, timer: 0, flash: 0, boss: kind === "boss" };
+}
+
+test("狼扑过目标后落地才回身，下一次起手对准目标", () => {
+  const wolf = fighter("wolf");
+  wolf.state = "attack";
+  wolf.lungeDir = new Vector3(0, 0, 1);
+  wolf.yaw = Math.PI;
+  assert.equal(modelYaw(wolf, 1 / 60), 0);
+  wolf.state = "chase";
+  const turn = Math.abs(modelYaw(wolf, 1 / 60));
+  assert.ok(turn > 0 && turn < Math.PI / 2);
+  wolf.state = "windup";
+  assert.equal(modelYaw(wolf, 1 / 60), wolf.yaw);
+});
+
+test("同批山贼各自迈步和收招，挥击经过正前方，不改变碰撞位置", () => {
+  const rig = createMinionRig("bandit");
+  const a = fighter("bandit"), b = fighter("bandit");
+  const tick = (e, wind = 0, release = 0) => poseEnemy(rig, e, 0, 1 / 60, wind, release);
+  const tip = () => rig.handR.localToWorld(new Vector3(0, 0, 1)).sub(a.pos);
+  const steps = [];
+  for (let i = 0; i < 32; i++) {
+    a.pos.z += a.speed / 60;
+    tick(a);
+    steps.push(rig.legR.position.y - rig.legL.position.y);
+    tick(b);
+    assert.equal(rig.legR.position.y + rig.legL.position.y, 0);
+  }
+  assert.ok(Math.max(...steps) > 0.1 && Math.min(...steps) < -0.1);
+  const pos = a.pos.clone();
+  a.state = "windup";
+  tick(a, 0.65);
+  assert.ok(tip().x > 1);
+  a.state = "attack";
+  tick(a, 1);
+  assert.ok(Math.abs(tip().x) < 0.25 && tip().z > 1.5);
+  tick(a, 1, 0.36);
+  assert.ok(tip().x < -1);
+  tick(b);
+  assert.equal(Math.abs(rig.body.rotation.y), 0);
+  assert.deepEqual(a.pos, pos);
+});
+
+test("寨主举刀震地、压肩冲锋，禅师合掌到音波爆发时才展臂", () => {
+  const e = fighter("boss");
+  const judge = createBoss(), zen = createBoss("zen");
+  const tick = (rig, wind, release = 0) => poseEnemy(rig, e, 0, 1 / 60, wind, release);
+  const hand = arm => arm.getWorldPosition(new Vector3());
+  e.bossMove = "quake";
+  tick(judge, 0.67);
+  assert.ok(hand(judge.handR).y > 3.6 && hand(judge.handL).y > 3.6);
+  tick(judge, 1);
+  assert.ok(hand(judge.handR).y < 0.8 && hand(judge.handL).y < 0.8);
+  e.bossMove = "charge";
+  tick(judge, 0.67);
+  assert.ok(judge.body.rotation.x > 0.25 && hand(judge.handL).z > hand(judge.handR).z + 2);
+  e.bossVariant = "zen";
+  e.bossMove = "sonic";
+  const span = () => hand(zen.handR).distanceTo(hand(zen.handL));
+  tick(zen, 1, 0.7);
+  assert.ok(span() < 0.5);
+  tick(zen, 1, 1);
+  assert.ok(span() > 3.5);
+  e.state = "stun";
+  tick(zen, 0);
+  assert.ok(hand(zen.handR).y < 1.4 && zen.body.rotation.x > 0.4);
 });
 
 test("泰山压顶在空中收腿举剑，落地时下压，随后恢复站姿", () => {
