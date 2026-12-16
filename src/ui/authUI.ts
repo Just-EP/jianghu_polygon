@@ -1,6 +1,6 @@
 import { api, ApiError, clearToken, hasToken, type User } from "../core/api";
 import type { Game } from "../core/game";
-import type { SaveData } from "../core/rpg";
+import { fmtTime, readMirror, sceneName, type SaveData } from "../core/rpg";
 
 const $ = <T extends HTMLElement = HTMLElement>(id: string) => document.getElementById(id) as T;
 
@@ -113,7 +113,6 @@ export class AuthUI {
     $("auth").classList.add("hidden");
     $("account-bar").classList.remove("hidden");
     $("account-email").textContent = user.email;
-    $("start-actions").classList.remove("hidden");
 
     if (loadSave) {
       try {
@@ -124,24 +123,33 @@ export class AuthUI {
       }
     }
     this.refreshContinue();
+    $("start-actions").classList.remove("hidden");
   }
 
   private refreshContinue() {
-    const btn = $<HTMLButtonElement>("continue-btn");
-    if (this.save) {
-      const lv = this.save.rpg?.level ?? 1;
-      const d = new Date(this.save.time);
-      const hh = `${d.getMonth() + 1}/${d.getDate()} ${String(d.getHours()).padStart(2, "0")}:${String(d.getMinutes()).padStart(2, "0")}`;
-      btn.textContent = `继 续 · LV.${lv}`;
-      btn.title = `上次存档 ${hh}`;
-      btn.classList.remove("hidden");
-    } else {
-      btn.classList.add("hidden");
-    }
+    const auto = readMirror(this.game.accountEmail, "auto");
+    const latest = auto && (!this.save || auto.time > this.save.time) ? auto : this.save;
+    const show = (id: string, name: string, save: SaveData | null) => {
+      const btn = $(id);
+      btn.classList.toggle("hidden", !save);
+      btn.classList.toggle("ghost", save !== latest);
+      if (save) {
+        btn.textContent = `${name} · LV.${save.rpg?.level ?? 1}\n${sceneName(save.scene)} · ${fmtTime(save.time).slice(5)}`;
+      }
+    };
+    show("continue-btn", "手动存档", this.save);
+    show("recover-btn", "本机自动档", auto);
+    $("recover-btn").onclick = () => {
+      if (auto) void this.game.start(true, auto, this.save?.time ?? 0);
+    };
+    $("start-btn").textContent = latest ? "开始新游戏" : "踏 入 江 湖";
+    $("start-btn").classList.toggle("ghost", !!latest);
   }
 
   private enter(load: boolean) {
     if (load && !this.save) return;
+    if (!load && readMirror(this.game.accountEmail, "auto") &&
+        !confirm("开始新游戏？下次自动保存将替换本机自动档，手动存档不变。")) return;
     void this.game.start(load, load ? this.save : null);
   }
 

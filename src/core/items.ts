@@ -174,6 +174,12 @@ export const gameStore = createStore<GameState>(() => ({
   hint: "",
 }));
 
+export function restoreLoadout(slots: GameState["slots"], active: 0 | 1, inventory: WeaponItem[]) {
+  // 读档后新掉落的编号不能撞上旧兵器，铁匠按编号识别强化目标。
+  for (const item of [...slots, ...inventory]) if (item) uid = Math.max(uid, item.uid + 1);
+  gameStore.setState({ slots, active, inventory });
+}
+
 export const equipItem = (slot: 0 | 1, item: WeaponItem | null) => {
   const st = gameStore.getState();
   const slots: [WeaponItem | null, WeaponItem | null] = [st.slots[0], st.slots[1]];

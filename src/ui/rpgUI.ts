@@ -2,7 +2,7 @@ import type { Game } from "../core/game";
 import { CAMERA_PRESETS, type CameraPreset } from "../core/camera";
 import {
   addMaterial, canUpgrade, claimQuest, currentQuest, expToNext, fmtTime, learnXinfa, maxHpOf, maxQiOf,
-  rpgStore, sceneName, spendPoint, upgradeCost, upgradeWeapon, type SceneId,
+  readMirror, rpgStore, sceneName, spendPoint, upgradeCost, upgradeWeapon, type SceneId,
 } from "../core/rpg";
 import { XINFA, XINFA_MAX, xinfaLevel } from "../core/xinfa";
 import { api } from "../core/api";
@@ -428,11 +428,13 @@ export class RPCPanels {
   renderMenu() {
     const s = rpgStore.getState();
     const who = this.game.accountEmail ?? "未登录";
+    const auto = readMirror(this.game.accountEmail, "auto");
     this.menuEl.innerHTML = `
       <h2>系 统 <small>Esc 关闭</small></h2>
       <div class="summary">
         LV.${s.level} · ${sceneName(s.scene)}　名籍：<span class="account"></span><br>
-        上次存档：${s.savedAt ? fmtTime(s.savedAt) : "尚未存档"}
+        手动存档：${s.savedAt ? fmtTime(s.savedAt) : "尚未保存"}
+        ${auto ? `<br><button class="menu-link" data-act="recover">恢复本机自动档 · ${sceneName(auto.scene)} · ${fmtTime(auto.time).slice(5)}</button>` : ""}
       </div>
       <div class="menu-section">
         <div class="row">镜头视角
@@ -457,7 +459,7 @@ export class RPCPanels {
       </div>
       <div class="menu-section menu-grid actions">
         <button class="ink-btn" data-act="save">保存进度</button>
-        <button class="ink-btn ghost" data-act="load">读取进度</button>
+        <button class="ink-btn ghost" data-act="load">读取手动档</button>
         <button class="ink-btn ghost" data-act="bounty">江湖悬赏</button>
         <button class="ink-btn ghost" data-act="codex">江湖录 · 图鉴</button>
       </div>
@@ -480,13 +482,17 @@ export class RPCPanels {
           this.game.setCamera("classic");
           this.closeAll();
         } else if (act === "save") {
-          this.game.saveNow(true);
-          this.renderMenu();
+          this.game.saveNow(true).then(() => { if (this.isMenuOpen()) this.renderMenu(); });
+        } else if (act === "recover" && auto) {
+          if (!confirm("读取本机自动档？当前未保存的进度会丢失，手动存档不变。")) return;
+          this.closeAll();
+          this.game.applyLoadedSave(auto, s.savedAt);
+          this.game.toast("已读取本机自动档");
         } else if (act === "load") {
           this.closeAll();
           void this.game.loadNow();
         } else if (act === "reset") {
-          if (confirm("确定重置名籍中的存档并重新开始？当前进度将丢失。")) {
+          if (confirm("确定删除手动存档和本机自动档，重新开始？当前进度将丢失。")) {
             void this.game.resetGame();
           }
         } else if (act === "logout") {

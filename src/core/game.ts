@@ -119,7 +119,7 @@ export class Game {
   }
   started = false;
   traveling = false;
-  /** 当前登录账号（由 AuthUI 写入，仅用于界面展示） */
+  /** 当前登录账号，隔离本机的手动镜像和自动恢复点。 */
   accountEmail: string | null = null;
 
   ultCd = 0;
@@ -285,13 +285,14 @@ export class Game {
       // 输入法组合中 / 焦点在输入框：一律放行，交给浏览器处理
       if (e.isComposing || isTypeField(e.target)) return;
       const k = key(e);
-      if (["w", "a", "s", "d", " ", "tab", "b", "f", "1", "2", "escape", "c", "home"].includes(k)) e.preventDefault();
-      if (this.traveling || e.repeat) return;
-
       if (!this.started) {
-        if (k === "enter" || k === " ") this.start(false);
+        if (!e.repeat && e.target === document.body && (k === "enter" || k === " ")) {
+          document.querySelector<HTMLButtonElement>("#start-actions:not(.hidden) .ink-btn:not(.ghost, .hidden)")?.click();
+        }
         return;
       }
+      if (["w", "a", "s", "d", " ", "tab", "b", "f", "1", "2", "escape", "c", "home"].includes(k)) e.preventDefault();
+      if (this.traveling || e.repeat) return;
 
       if (this.paused) {
         if (this.player.dead) return;
@@ -574,7 +575,7 @@ export class Game {
   }
 
   /* ---------------- 流程 ---------------- */
-  async start(load: boolean, save: SaveData | null = null) {
+  async start(load: boolean, save: SaveData | null = null, manualTime?: number) {
     if (this.started) return;
     this.started = true;
     this.paused = false;
@@ -588,7 +589,7 @@ export class Game {
     }
 
     if (load && save) {
-      this.applyLoadedSave(save);
+      this.applyLoadedSave(save, manualTime);
     } else {
       newGameState();
       const starters = makeStarterItems();
@@ -787,40 +788,49 @@ export class Game {
     }
   }
 
-  /** 暂不自动保存：切场景 / 升级 / 强化后不再写盘，只保留手动存档 */
+  private snapshot() {
+    rpgStore.setState({ comboBest: this.combo.best, comboTotal: this.combo.total, rage: Math.round(this.rage) });
+    return saveGame(this.scenes.current, this.player.pos, this.player.hp, this.player.qi);
+  }
+
   autosave() {
-    void 0;
+    if (!this.started || !this.accountEmail || this.player.dead) return;
+    const data = this.snapshot();
+    if (!data || !saveMirror(this.accountEmail, data, "auto")) {
+      this.toast("本机自动保存失败，请按 Esc 手动保存");
+    }
   }
 
   /** 手动存档：写入当前账号的云端名籍 */
   async saveNow(manual = false) {
-    // 连携统计随存档一起写（历史最高势 / 累计次数）
-    rpgStore.setState({ comboBest: this.combo.best, comboTotal: this.combo.total, rage: Math.round(this.rage) });
-    const data = saveGame(this.scenes.current, { x: this.player.pos.x, z: this.player.pos.z }, this.player.hp, this.player.qi);
+    const data = this.snapshot();
     if (!data) {
       this.toast("保存失败");
       return;
     }
-    saveMirror(this.accountEmail, data);
+    const local = saveMirror(this.accountEmail, data);
     try {
       await api.pushSave(data);
       this.toast(manual ? "进度已保存" : "已保存");
     } catch (err) {
-      // 云端失败但本地镜像已写：给出明确提示
-      this.toast(err instanceof ApiError ? `${err.message}（已存本地镜像）` : "网络异常（已存本地镜像）");
+      const msg = err instanceof ApiError ? err.message : "网络异常";
+      this.toast(msg + (local ? "（已存本地镜像）" : "（本地保存也失败）"));
+      if (!local) return;
     }
+    rpgStore.setState({ savedAt: data.time, hasSave: true });
   }
 
   /** 把存档数据落进各系统（不涉及网络） */
-  applyLoadedSave(raw: SaveData) {
+  applyLoadedSave(raw: SaveData, manualTime?: number) {
     const data = migrateSave(raw);
     if (!data) {
       this.toast("存档格式异常，已跳过读取");
       return;
     }
-    applySave(data);
+    applySave(data, manualTime);
     this.clearCombat();
 
+    this.player.status.clear();
     this.player.equip(data.active, true);
     this.player.hp = Math.min(data.hp, this.player.maxHp);
     this.player.qi = Math.min(data.qi, this.player.maxQi);
@@ -878,7 +888,7 @@ export class Game {
     try {
       await api.deleteSave();
     } catch {
-      /* 离线也允许本地重开 */
+      this.toast("未能删除云端手动档，仅在本机重新开始");
     }
     clearSave();
     newGameState();
@@ -890,6 +900,9 @@ export class Game {
     this.player.rig.root.rotation.z = 0;
     this.clearCombat();
     this.encounters.clear();
+    this.rage = this.combo.best = this.combo.total = 0;
+    this.combo.reset(this);
+    this.player.status.clear();
     clearMirror(this.accountEmail);
     this.panels.closeAll();
     this.ui.hideDeath();
@@ -925,14 +938,14 @@ export class Game {
       this.effects.spark(this.player.pos.clone().setY(1.2), 26, 0xffd166, 7, 0.9, 1.4);
       this.screenShake(0.4);
       this.toast("升级！属性点 +4 · 悟性 +1（C 属性 / K 心法）");
-      this.autosave();
     }
 
     const target: QuestTarget | null =
       e.kind === "bandit" || e.kind === "brigand" ? "bandit" :
       e.kind === "wolf" ? "wolf" :
       e.elite ? "swordsman" : null;
-    if (target && questKill(target)) {
+    const completed = target && questKill(target);
+    if (completed) {
       this.toast("任务目标已达成 · 回青溪村向村长复命");
       this.audio.pickup(2);
     }
@@ -951,6 +964,7 @@ export class Game {
       this.loot.rollDrops(e.pos.clone(), lvl, !!e.elite);
     }
     this.panels.syncHud();
+    if (gained > 0 || completed || e.kind === "judge") this.autosave();
   }
 
   rollItem(force?: Rarity, guaranteed = false, level = 1): WeaponItem {

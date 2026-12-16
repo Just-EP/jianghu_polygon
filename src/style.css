@@ -778,6 +778,7 @@ kbd {
 .menu .ink-btn:hover { border-color: var(--cinnabar-dark); }
 .menu-link { background: none; padding: 3px 0; border: 0; font: 14px var(--font-cn); color: #645744; cursor: pointer; }
 .menu-link:hover, .menu-link[data-act="reset"] { color: var(--cinnabar-dark); }
+.menu-link[data-act="recover"] { color: var(--cinnabar-dark); text-decoration: underline; text-underline-offset: 3px; }
 .menu-link kbd { min-width: auto; padding: 2px 5px; }
 .camera-help { color: #635741; font-size: 13px; line-height: 1.6; }
 
@@ -793,7 +794,14 @@ kbd {
 .mat-row b { color: var(--cinnabar); }
 .start-btns { display: flex; gap: 12px; justify-content: center; flex-wrap: wrap; }
 .start-btns .ink-btn { white-space: nowrap; }
-#continue-btn { letter-spacing: 4px; font-size: 16px; padding: 11px 26px; }
+#start-actions { margin-bottom: 12px; }
+#start-actions:has(.ghost:not(.hidden)) .ink-btn {
+  white-space: pre-line;
+  letter-spacing: 1px;
+  font-size: 14px;
+  line-height: 1.6;
+  padding: 8px 14px;
+}
 .ink-btn.ghost { background: transparent; color: #3a352b; border-color: #6d6047; box-shadow: none; }
 .ink-btn.ghost:hover { color: #1d1a16; }
 

@@ -1,5 +1,5 @@
 import { createStore } from "zustand/vanilla";
-import { gameStore, statsFromItem, type Affix, type Stats, type WeaponItem } from "./items";
+import { gameStore, restoreLoadout, statsFromItem, type Affix, type Stats, type WeaponItem } from "./items";
 import { RARITY, WEAPONS, type WeaponId } from "./palette";
 import { qiMaxBonus, regenMul, spentInsight, XINFA_MAX, type XinfaSlice } from "./xinfa";
 
@@ -555,8 +555,6 @@ export function saveGame(scene: SceneId, pos: { x: number; z: number }, hp: numb
       activeBuffs: r.activeBuffs.map((b) => ({ ...b })),
       homePoint: r.homePoint,
     };
-    // 存档不再落全局本地键：由 Game.saveNow 写入当前账号的云端名籍（并按账号镜像到本地）
-    rpgStore.setState({ savedAt: data.time, hasSave: true });
     return data;
   } catch (err) {
     console.warn("[save] failed", err);
@@ -569,18 +567,16 @@ export function clearSave() {
 }
 
 /** 把存档写回各 store（容错：任何字段缺失都取默认值） */
-export function applySave(raw: SaveData) {
+export function applySave(raw: SaveData, manualTime?: number) {
   const data = migrateSave(raw);
   if (!data) return;
-  rpgStore.setState({ ...data.rpg, hasSave: true, savedAt: data.time });
-  gameStore.setState({
-    slots: [data.slots[0] ?? null, data.slots[1] ?? null],
-    active: (data.active === 1 ? 1 : 0) as 0 | 1,
-    inventory: data.inventory ?? [],
-  });
+  const savedAt = manualTime ?? data.time;
+  rpgStore.setState({ ...data.rpg, hasSave: savedAt > 0, savedAt });
+  restoreLoadout([data.slots[0], data.slots[1]], data.active, data.inventory);
 }
 
 export function newGameState() {
+  gameStore.setState({ inventory: [], inventoryOpen: false });
   rpgStore.setState({
     level: 1, exp: 0, attrPoints: 0,
     str: 0, vit: 0, end: 0, agi: 0,
@@ -598,26 +594,29 @@ export function newGameState() {
   });
 }
 
-/* =====================================================================
- *  按账号隔离的本地镜像存档：wuxia_save_${userKey}
- *  云端（token 绑定用户）为准，本地镜像仅用于断网兜底
- * ===================================================================== */
-const SAVE_PREFIX = "wuxia_save_";
+type SaveSlot = "manual" | "auto";
 
-const userKeyOf = (email: string | null) =>
-  (email ?? "guest").trim().toLowerCase().replace(/[^a-z0-9@._-]/g, "_") || "guest";
-
-export function saveMirror(email: string | null, data: SaveData) {
-  try {
-    localStorage.setItem(SAVE_PREFIX + userKeyOf(email), JSON.stringify(data));
-  } catch { /* 隐私模式或配额满，忽略 */ }
+export function mirrorKeyOf(email: string | null, slot: SaveSlot = "manual") {
+  const name = (email ?? "").trim().toLowerCase();
+  // 手动镜像沿用原键；恢复点保留 + 等字符，区分别名账号。
+  if (slot === "auto") return "wuxia_auto_" + name;
+  return "wuxia_save_" + (name.replace(/[^a-z0-9@._-]/g, "_") || "guest");
 }
 
-export function readMirror(email: string | null): SaveData | null {
+export function saveMirror(email: string | null, data: SaveData, slot: SaveSlot = "manual") {
   try {
-    const raw = localStorage.getItem(SAVE_PREFIX + userKeyOf(email));
+    localStorage.setItem(mirrorKeyOf(email, slot), JSON.stringify(data));
+    return true;
+  } catch { return false; }
+}
+
+export function readMirror(email: string | null, slot: SaveSlot = "manual"): SaveData | null {
+  try {
+    const raw = localStorage.getItem(mirrorKeyOf(email, slot));
     if (!raw) return null;
-    return migrateSave(JSON.parse(raw));
+    const data = JSON.parse(raw);
+    if (slot === "auto" && (!data?.rpg || !Number.isFinite(data.time) || !Array.isArray(data.slots))) return null;
+    return migrateSave(data);
   } catch {
     return null;
   }
@@ -625,12 +624,10 @@ export function readMirror(email: string | null): SaveData | null {
 
 export function clearMirror(email: string | null) {
   try {
-    localStorage.removeItem(SAVE_PREFIX + userKeyOf(email));
+    localStorage.removeItem(mirrorKeyOf(email));
+    localStorage.removeItem(mirrorKeyOf(email, "auto"));
   } catch { /* ignore */ }
 }
-
-/** 当前账号的镜像键（调试用） */
-export const mirrorKeyOf = (email: string | null) => SAVE_PREFIX + userKeyOf(email);
 
 export function fmtTime(ts: number) {
   if (!ts) return "—";

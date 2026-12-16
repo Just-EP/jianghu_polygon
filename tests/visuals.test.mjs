@@ -13,6 +13,8 @@ const { CameraSight, markSight } = await vite.ssrLoadModule("/src/core/cameraSig
 const { Game, Scheduler } = await vite.ssrLoadModule("/src/core/game.ts");
 const { Effects } = await vite.ssrLoadModule("/src/core/effects.ts");
 const { basicAttack, castUltimate, skillState } = await vite.ssrLoadModule("/src/core/skills.ts");
+const { rpgStore, newGameState, migrateSave, saveMirror, readMirror, clearMirror, applySave } =
+  await vite.ssrLoadModule("/src/core/rpg.ts");
 const { LootSystem } = await vite.ssrLoadModule("/src/core/loot.ts");
 const { Player } = await vite.ssrLoadModule("/src/core/player.ts");
 const { WuxiaUI } = await vite.ssrLoadModule("/src/ui/wuxiaUI.ts");
@@ -646,6 +648,67 @@ function arena(t) {
   };
   return { ...ctx, tick, foes: game.enemies };
 }
+
+test("本机恢复点按账号隔离，不覆盖手动档，断网、写满和重开均保留正确状态", t => {
+  const { game, p } = arena(t);
+  const previous = rpgStore.getState();
+  const original = Object.getOwnPropertyDescriptor(globalThis, "localStorage");
+  const storage = new Map();
+  Object.defineProperty(globalThis, "localStorage", { configurable: true, value: {
+    getItem: key => storage.get(key) ?? null,
+    setItem: (key, value) => storage.set(key, value),
+    removeItem: key => storage.delete(key),
+  } });
+  t.after(() => {
+    rpgStore.setState(previous);
+    if (original) Object.defineProperty(globalThis, "localStorage", original);
+    else delete globalThis.localStorage;
+  });
+  const alice = "hero+1@example.org", bob = "hero_1@example.org";
+  const manual = migrateSave({ version: 2, time: 1000, rpg: { level: 6 } });
+  saveMirror(alice, manual);
+  rpgStore.setState({ savedAt: manual.time, hasSave: true });
+  game.accountEmail = alice;
+  game.scenes.current = "capital";
+  gameStore.setState({ inventory: [makeItem("sword")] });
+  game.rage = 57;
+  game.autosave();
+  const auto = readMirror(alice, "auto");
+  assert.equal(auto.scene, "capital");
+  assert.equal(auto.rage, 57);
+  assert.equal(auto.inventory.length, 1);
+  assert.equal(readMirror(bob, "auto"), null);
+  assert.equal(readMirror(alice).time, 1000);
+  assert.equal(readMirror(alice).insightPoints, 3);
+  assert.equal(rpgStore.getState().savedAt, 1000);
+  game.accountEmail = bob;
+  game.rage = 29;
+  game.autosave();
+  assert.equal(readMirror(bob, "auto").rage, 29);
+  assert.equal(readMirror(alice, "auto").rage, 57);
+  p.dead = true;
+  game.rage = 0;
+  game.autosave();
+  assert.equal(readMirror(bob, "auto").rage, 29);
+  p.dead = false;
+  localStorage.setItem = () => { throw new Error("quota"); };
+  const messages = [];
+  game.toast = msg => messages.push(msg);
+  game.autosave();
+  assert.match(messages.at(-1), /失败/);
+  assert.equal(readMirror(bob, "auto").rage, 29);
+  newGameState();
+  assert.equal(gameStore.getState().inventory.length, 0);
+  auto.inventory[0].uid = 5000;
+  applySave(auto, 1000);
+  assert.ok(makeItem("spear").uid > 5000);
+  assert.equal(rpgStore.getState().savedAt, 1000);
+  assert.equal(gameStore.getState().inventory[0].weaponId, "sword");
+  clearMirror(alice);
+  assert.equal(readMirror(alice), null);
+  assert.equal(readMirror(alice, "auto"), null);
+  assert.equal(readMirror(bob, "auto").rage, 29);
+});
 
 test("轻功与掠影步共用调息，真气不足、受控时说明原因且不扣资源", t => {
   const { game, p, key } = arena(t);
