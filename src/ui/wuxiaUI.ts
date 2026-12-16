@@ -2,6 +2,7 @@ import * as THREE from "three";
 import type { Game } from "../core/game";
 import { RARITY, WEAPONS, type WeaponId } from "../core/palette";
 import { equipFromInventory, gameStore, itemCrit, itemDps, type WeaponItem } from "../core/items";
+import { skillState, type ActiveSkill } from "../core/skills";
 import { rpgStore } from "../core/rpg";
 
 const ICONS: Record<WeaponId, string> = {
@@ -21,6 +22,7 @@ const SKILL_ICONS = {
   basic: `<path d="M5 19L19 5M15 4l5 5" stroke="currentColor" stroke-width="2" stroke-linecap="round"/>`,
   ult: `<path d="M12 2.5l2 6.2 6.5 2-6.5 2-2 6.2-2-6.2-6.5-2 6.5-2z" fill="none" stroke="currentColor" stroke-width="1.6"/>`,
   dash: `<path d="M4 8h9M2.5 12h10M5 16h8.5M16 4.5l5 7.5-5 7.5" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round"/>`,
+  shadow: `<path d="M2 18l9-8 1 4L22 4l-6 13-1-4-5 6 1-4z" fill="currentColor"/><path d="M4 12l5-5M3 9l2-2" fill="none" stroke="currentColor" stroke-width="1.5"/>`,
   swap: `<path d="M4 8.5h12l-3-3M20 15.5H8l3 3" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"/>`,
   xinfa: `<circle cx="12" cy="12" r="8" fill="none" stroke="currentColor" stroke-width="1.5"/><path d="M12 4v4M12 16v4M4 12h4M16 12h4" stroke="currentColor" stroke-width="1.4"/><circle cx="12" cy="12" r="2" fill="currentColor"/>`,
 };
@@ -43,6 +45,7 @@ export class WuxiaUI {
   inventoryEl: HTMLElement;
   private weaponSlotsEl: HTMLElement;
   private skillSlotsEl: HTMLElement;
+  private skillLabels!: NodeListOf<HTMLElement>;
   private hud: HTMLElement;
   private statusRow: HTMLElement;
   private targetEl: HTMLElement;
@@ -136,24 +139,31 @@ export class WuxiaUI {
     this.weaponSlotsEl.innerHTML = slots;
 
     const def = WEAPONS[this.game.weaponId];
-    const ultCd = Math.max(0, this.game.ultCd);
-    const ultReady = ultCd <= 0;
     const skills = [
-      { key: "LMB", icon: SKILL_ICONS.basic, name: def.basicName, cd: 0 },
-      { key: "RMB", icon: SKILL_ICONS.ult, name: def.ultName, cd: ultCd, total: def.cd },
-      { key: "SPC", icon: SKILL_ICONS.dash, name: "轻功", cd: 0 },
-      { key: "⇧", icon: SKILL_ICONS.dash, name: "掠影步", cd: 0 },
-      { key: "R", icon: SKILL_ICONS.ult, name: "江湖绝学", cd: this.game.artCd, total: 9 },
-      { key: "TAB", icon: SKILL_ICONS.swap, name: "易武", cd: 0 },
-      { key: "K", icon: SKILL_ICONS.xinfa, name: "心法", cd: 0 },
+      { key: "LMB", icon: SKILL_ICONS.basic, name: def.basicName },
+      { key: "RMB", icon: SKILL_ICONS.ult, name: def.ultName, skill: "ult" },
+      { key: "空格", icon: SKILL_ICONS.dash, name: "闪避", skill: "dash" },
+      { key: "Shift", icon: SKILL_ICONS.shadow, name: "掠影步", skill: "shadow" },
+      { key: "R", icon: SKILL_ICONS.ult, name: "江湖绝学", skill: "art" },
+      { key: "Tab", icon: SKILL_ICONS.swap, name: "易武" },
+      { key: "K", icon: SKILL_ICONS.xinfa, name: "心法" },
     ];
-    this.skillSlotsEl.innerHTML = skills.map((s) => `
-      <div class="slot ${s.key === "RMB" && ultReady ? "active" : ""}">
+    this.skillSlotsEl.innerHTML = skills.map(s => `
+      <div class="slot">
         <span class="key">${s.key}</span>
-        <svg viewBox="0 0 24 24" style="color:${s.key === "RMB" ? "var(--gold)" : "var(--paper)"}">${s.icon}</svg>
+        <svg viewBox="0 0 24 24">${s.icon}</svg>
         <span class="nm">${s.name}</span>
-        ${s.cd > 0 ? `<div class="cd" data-cd="${s.key === "R" ? "art" : "ult"}" style="transform:scaleY(${Math.min(1, s.cd / (s.total || 1))})"></div>` : ""}
+        ${s.skill ? `<span class="cd" data-cd="${s.skill}"></span>` : ""}
       </div>`).join("");
+    this.skillLabels = this.skillSlotsEl.querySelectorAll("[data-cd]");
+    this.updateSkills();
+  }
+
+  private updateSkills() {
+    this.skillLabels.forEach(el => {
+      const { label } = skillState(this.game, el.dataset.cd as ActiveSkill);
+      if (el.textContent !== label) el.textContent = label;
+    });
   }
 
   /** 兵器栏标题上显示当前双兵共鸣 */
@@ -163,7 +173,8 @@ export class WuxiaUI {
   }
 
   /* ---------------- 每帧同步 ---------------- */
-  update(dt: number) {    const p = this.game.player;
+  update(dt: number) {
+    const p = this.game.player;
     const hpR = Math.max(0, p.hp / p.maxHp);
     const qiR = Math.max(0, p.qi / p.maxQi);
     this.hpFill.style.transform = `scaleX(${hpR})`;
@@ -180,20 +191,7 @@ export class WuxiaUI {
       this.rageBar.classList.toggle("full", rage >= 100);
     }
 
-    const cdEl = this.skillSlotsEl.querySelector('[data-cd="ult"]') as HTMLElement | null;
-    if (cdEl) {
-      const def = WEAPONS[this.game.weaponId];
-      cdEl.style.transform = `scaleY(${Math.min(1, Math.max(0, this.game.ultCd / def.cd))})`;
-    } else if (this.game.ultCd > 0) {
-      this.renderWeaponSlots();
-    }
-
-    const artEl = this.skillSlotsEl.querySelector('[data-cd="art"]') as HTMLElement | null;
-    if (artEl) {
-      artEl.style.transform = `scaleY(${Math.min(1, Math.max(0, this.game.artCd / 9))})`;
-    } else if (this.game.artCd > 0) {
-      this.renderWeaponSlots();
-    }
+    this.updateSkills();
 
     // 玩家状态小标
     const fx = p.status.fx;

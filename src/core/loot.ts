@@ -4,7 +4,6 @@ import { RARITY, type Rarity } from "./palette";
 import { createPillarGeometry, createWeapon } from "./meshFactory";
 import { clamp, rand, terrainHeight } from "./mathx";
 import type { WeaponItem } from "./items";
-import { autoEquip } from "./items";
 import { addCopper, addMaterial } from "./rpg";
 
 type DropKind = "weapon" | "stone" | "coin";
@@ -261,8 +260,7 @@ export class LootSystem {
     disposeObject(d.model);
 
     if (d.kind === "weapon" && d.item) {
-      const { slot } = autoEquip(d.item);
-      this.game.onLoot(d.item, slot);
+      this.game.onLoot(d.item);
     } else if (d.kind === "stone") {
       addMaterial(d.amount);
       this.game.toast(`获得 玄铁强化石 ×${d.amount}`);
@@ -273,6 +271,7 @@ export class LootSystem {
       this.game.audio.pickup(0);
     }
 
+    this.game.autosave();
     const col = d.kind === "weapon" ? RARITY[d.item!.rarity].color : d.kind === "stone" ? 0x8fc0d8 : 0xe8c07d;
     this.game.effects.spark(d.pos.clone().setY(0.8), 16, col, 5, 1.1);
     this.game.effects.ring(d.pos, 0.3, 2.2, col, 0.5);

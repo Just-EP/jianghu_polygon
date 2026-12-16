@@ -200,40 +200,13 @@ export const setActiveSlot = (i: 0 | 1) => gameStore.setState({ active: i });
 
 export const addToInventory = (item: WeaponItem) => {
   const st = gameStore.getState();
-  const inv = [...st.inventory, item].slice(-16);
-  gameStore.setState({ inventory: inv });
+  gameStore.setState({ inventory: [...st.inventory, item] });
 };
 
 export const removeFromInventory = (uidToRemove: number) => {
   const st = gameStore.getState();
   gameStore.setState({ inventory: st.inventory.filter((i) => i.uid !== uidToRemove) });
 };
-
-/**
- * 拾取后的落槽策略：
- * 1. 比当前主兵强 → 直接换到主兵槽（拾取即可用）
- * 2. 比副兵强 → 换到副兵槽（提示按 Tab 易武）
- * 3. 都更弱 → 收入兵器囊（提示按 B 装备）
- */
-export function autoEquip(item: WeaponItem): { slot: 0 | 1 | -1; swapped: WeaponItem | null } {
-  const st = gameStore.getState();
-  const actSlot = st.active;
-  const offSlot: 0 | 1 = actSlot === 0 ? 1 : 0;
-  const act = st.slots[actSlot];
-  const off = st.slots[offSlot];
-
-  if (!act || item.power > act.power) {
-    equipItem(actSlot, item);
-    if (act) addToInventory(act);
-    return { slot: actSlot, swapped: act };
-  }
-  if (!off || item.power > off.power) {
-    equipItem(offSlot, item);
-    if (off) addToInventory(off);
-    return { slot: offSlot, swapped: off };
-  }
-  return { slot: -1, swapped: null };
-}
 
 export function activeItem(): WeaponItem | null {
   const st = gameStore.getState();

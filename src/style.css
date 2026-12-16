@@ -269,13 +269,19 @@ input, textarea {
   white-space: nowrap;
   overflow: hidden;
 }
+.skill-slots .key { font-size: 11px; color: var(--paper); }
+.skill-slots .nm { font-size: 11px; color: var(--paper); }
+.skill-slots svg { width: 32px; height: 32px; color: var(--paper); }
+.skill-slots .slot:has([data-cd="shadow"]) svg { color: #a9d9ff; }
+.skill-slots .slot:has([data-cd="ult"]:empty) svg { color: var(--gold); }
+.skill-slots .slot:has(.cd:not(:empty)) svg { opacity: .15; filter: grayscale(1); }
 .slot .cd {
   position: absolute;
-  inset: 0;
-  background: rgba(8, 6, 5, 0.72);
-  transform-origin: bottom;
-  pointer-events: none;
-  transform: scaleY(1);
+  color: var(--gold-2);
+  font-size: 14px;
+  font-weight: 600;
+  font-variant-numeric: tabular-nums;
+  text-shadow: 0 1px 3px #000;
 }
 .slot.active {
   border-color: var(--gold);
@@ -336,7 +342,7 @@ input, textarea {
 .toasts {
   position: absolute;
   left: 50%;
-  bottom: 118px;
+  bottom: 136px;
   transform: translateX(-50%);
   display: flex;
   flex-direction: column-reverse;

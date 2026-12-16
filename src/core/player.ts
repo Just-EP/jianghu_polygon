@@ -5,6 +5,7 @@ import { WuxiaCharacterBuilder, type HeroRig, type PaletteKey } from "./WuxiaCha
 import { activeWeapon, gameStore, type Stats } from "./items";
 import { maxHpOf, maxQiOf, playerStats, regenFactor, rpgStore } from "./rpg";
 import { StatusManager } from "./status";
+import { spendSkill } from "./skills";
 import { snowDmgMul, snowRank, snowWindow } from "./xinfa";
 import { codexSeeAffixes, codexSeeWeapon } from "./codex";
 import { buffBonus } from "./buff";
@@ -260,14 +261,11 @@ export class Player {
    * 位移：power = 1 普通轻功闪避；power = 2 掠影步（耗真气更多、更远、无敌更久 + 移速加成）
    */
   tryDash(dir: THREE.Vector3, power = 1) {
-    if (this.dashCd > 0 || this.dead || !this.status.canAct) return false;
-    const qiCost = power > 1 ? 22 : 8;
-    if (this.qi < qiCost) return false;
+    if (!spendSkill(this.game, power > 1 ? "shadow" : "dash")) return false;
     this.dashing = power > 1 ? 0.32 : 0.17;
     this.dashSpeed = power > 1 ? 24 : 30;
     this.dashCd = power > 1 ? 3.2 : 1.05;
     this.invuln = Math.max(this.invuln, power > 1 ? 0.55 : 0.34);
-    this.qi -= qiCost;
     this.dashDir.copy(dir.lengthSq() > 0.01 ? dir.clone().normalize() : this.dir);
     this.afterT = 0;
     this.interruptAttack();

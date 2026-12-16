@@ -12,7 +12,8 @@ const { OrbitCamera, hitGround } = await vite.ssrLoadModule("/src/core/camera.ts
 const { CameraSight, markSight } = await vite.ssrLoadModule("/src/core/cameraSight.ts");
 const { Game, Scheduler } = await vite.ssrLoadModule("/src/core/game.ts");
 const { Effects } = await vite.ssrLoadModule("/src/core/effects.ts");
-const { basicAttack, castUltimate } = await vite.ssrLoadModule("/src/core/skills.ts");
+const { basicAttack, castUltimate, skillState } = await vite.ssrLoadModule("/src/core/skills.ts");
+const { LootSystem } = await vite.ssrLoadModule("/src/core/loot.ts");
 const { Player } = await vite.ssrLoadModule("/src/core/player.ts");
 const { WuxiaUI } = await vite.ssrLoadModule("/src/ui/wuxiaUI.ts");
 const { equipItem, equipFromInventory, gameStore, makeItem } = await vite.ssrLoadModule("/src/core/items.ts");
@@ -628,7 +629,7 @@ function arena(t) {
   const { game, p } = ctx;
   Object.assign(game, {
     scheduler: new Scheduler(), rage: 0, shake: 0, ultCd: 0,
-    ui: { flashHurt() {}, spawnFloater() {}, bossHp() {} },
+    ui: { flashHurt() {}, spawnFloater() {}, bossHp() {}, banner() {} },
     stunHalos: { show() {} },
   });
   Object.assign(game.audio, { dash() {}, hurt() {}, roar() {} });
@@ -645,6 +646,71 @@ function arena(t) {
   };
   return { ...ctx, tick, foes: game.enemies };
 }
+
+test("轻功与掠影步共用调息，真气不足、受控时说明原因且不扣资源", t => {
+  const { game, p, key } = arena(t);
+  const messages = [];
+  game.toast = msg => messages.push(msg);
+  p.qi = 8;
+  key("Shift");
+  assert.match(messages.at(-1), /22/);
+  assert.deepEqual([p.qi, p.dashCd], [8, 0]);
+  key(" ");
+  assert.deepEqual([p.qi, p.dashCd], [0, 1.05]);
+  assert.equal(skillState(game, "shadow").label, skillState(game, "dash").label);
+  key("Shift");
+  assert.match(messages.at(-1), /共用/);
+  p.qi = 22;
+  p.dashCd = 0;
+  key("Shift");
+  assert.deepEqual([p.qi, p.dashCd], [0, 3.2]);
+  assert.equal(skillState(game, "dash").label, "3.2");
+  p.dashCd = 0;
+  p.qi = 50;
+  p.status.apply("STUN", { dur: 1 });
+  key(" ");
+  assert.match(messages.at(-1), /受控/);
+  assert.equal(p.qi, 50);
+});
+
+test("技能栏与出招共用真气门槛，战意满可不耗气施展江湖绝学", t => {
+  const { game, p } = arena(t);
+  const messages = [];
+  game.toast = msg => messages.push(msg);
+  p.qi = 21;
+  assert.equal(skillState(game, "dash").label, "");
+  assert.equal(skillState(game, "shadow").label, "缺气");
+  assert.equal(castUltimate(game), false);
+  assert.match(messages.at(-1), /30/);
+  game.artCd = 0;
+  assert.equal(game.castArt(), false);
+  assert.match(messages.at(-1), /60/);
+  game.rage = 100;
+  assert.equal(skillState(game, "art").label, "");
+  assert.ok(game.castArt());
+  assert.deepEqual([p.qi, game.rage, game.artCd], [21, 0, 9]);
+  assert.equal(game.castArt(), false);
+  assert.match(messages.at(-1), /调息/);
+});
+
+test("拾取高战力兵器只入行囊，不抢手持、不挤掉第 1 件物品", t => {
+  const { game, p } = arena(t);
+  const inventory = Array.from({ length: 16 }, () => makeItem("sword"));
+  gameStore.setState({ inventory });
+  const before = gameStore.getState();
+  const loot = new LootSystem(game);
+  const item = makeItem("spear", 3, 1);
+  item.power = 9999;
+  game.audio.pickup = game.ui.banner = game.ui.toast = () => {};
+  loot.spawn(p.pos, item);
+  loot.update(1 / 60);
+  loot.takeNearest();
+  loot.takeNearest();
+  const after = gameStore.getState();
+  assert.deepEqual(after.slots, before.slots);
+  assert.equal(p.activeSlot, before.active);
+  assert.deepEqual(after.inventory, [...inventory, item]);
+});
 
 test("铜人砸地：闪避免伤、免控、不给战意；受击保护不挡流血", t => {
   const { game, p, foes } = arena(t);

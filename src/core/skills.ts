@@ -443,27 +443,49 @@ export function releaseArrow(game: Game) {
 /* =======================================================================
  *  绝学
  * ===================================================================== */
+export type ActiveSkill = "dash" | "shadow" | "ult" | "art";
+
+// 技能栏和按键走同一套判定，避免显示可用但按不出来。
+export function skillState(game: Game, skill: ActiveSkill) {
+  const { player: p, weaponId: id } = game;
+  const dash = skill === "dash" || skill === "shadow";
+  const cd = dash ? p.dashCd : skill === "art" ? game.artCd : game.ultCd;
+  if (!p.status.canAct) return { label: "受控", reason: "受控中，暂时无法出招" };
+  if (cd > 0) {
+    const label = (Math.ceil(cd * 10) / 10).toFixed(1);
+    return { label, reason: dash ? "闪避与掠影步共用调息" : "绝学调息中" };
+  }
+  const qi = skill === "dash" ? 8 : skill === "shadow" ? 22 :
+    skill === "ult" ? WEAPONS[id].qi : game.rage >= 100 ? 0 : 60;
+  if (p.qi < qi) {
+    const reason = skill === "art" ? "江湖绝学需要满战意或 60 真气" : "真气不足 · 需要 " + qi + " 点";
+    return { label: "缺气", reason };
+  }
+  if (skill === "ult" && !game.aimPoint && (id === "greatsword" || id === "bow" || id === "katana")) {
+    return { label: "无落点", reason: "请指向地面" };
+  }
+  return { label: "", qi };
+}
+
+export function spendSkill(game: Game, skill: ActiveSkill) {
+  if (game.player.dead) return false;
+  const state = skillState(game, skill);
+  if (state.qi === undefined) {
+    game.toast(state.reason);
+    return false;
+  }
+  game.player.qi -= state.qi;
+  return true;
+}
+
 export function castUltimate(game: Game): boolean {
   const p = game.player;
   const id = game.weaponId;
   const def = WEAPONS[id];
-  if (p.dead || !p.status.canAct) return false;
+  if (!spendSkill(game, "ult")) return false;
   const aim = game.aimPoint;
-  if (!aim && (id === "greatsword" || id === "bow" || id === "katana")) {
-    game.toast("请指向地面");
-    return false;
-  }
-  if (game.ultCd > 0) {
-    game.toast("绝学尚在调息");
-    return false;
-  }
-  if (p.qi < def.qi) {
-    game.toast("真气不足");
-    return false;
-  }
   const melee = meleeAction(game);
   game.bufferedBasic = false;
-  p.qi -= def.qi;
   game.ultCd = def.cd;
   p.invuln = Math.max(p.invuln, 0.28);
   p.facing = game.aimAngle;

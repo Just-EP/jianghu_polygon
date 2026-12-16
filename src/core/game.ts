@@ -21,7 +21,7 @@ import {
   type WeaponItem,
 } from "./items";
 import { WEAPONS, RARITY, type WeaponId, type Rarity } from "./palette";
-import { basicAttack, castUltimate, releaseArrow, swapWeapon } from "./skills";
+import { basicAttack, castUltimate, releaseArrow, spendSkill, swapWeapon } from "./skills";
 import { createArrowGeometry, createShurikenGeometry, createClawHeadGeometry } from "./meshFactory";
 import { damp, rand, TAU } from "./mathx";
 import {
@@ -497,7 +497,7 @@ export class Game {
         canvas.classList.add("orbiting");
         return;
       }
-      if (!this.player.status.canAct) return;
+      if (e.button === 0 && !this.player.status.canAct) return;
       this.pointerDowns++;
       this.updateAim();
       if (e.button === 2) {
@@ -957,24 +957,16 @@ export class Game {
     return makeItem(undefined, force, level * 2 + (guaranteed ? 6 : 0));
   }
 
-  onLoot(item: WeaponItem, slot: 0 | 1 | -1) {
+  onLoot(item: WeaponItem) {
     const r = RARITY[item.rarity];
-    if (slot === -1) {
-      addToInventory(item);
-      this.ui.toast(`战力 ${item.power} 较低 · 已入行囊（按 B 装备）`);
-      return;
-    }
-    this.player.refreshStats();
-    this.player.equip(slot, true, true);
-    this.ui.pulseSlot(slot);
-    this.ui.toast(`${r.name} · ${item.name} 已上手，可直接出招`);
+    addToInventory(item);
+    this.audio.pickup(item.rarity);
+    this.toast(`${r.name} · ${item.name} 已入行囊 · 按 B 装备`);
     if (item.rarity >= 3) {
       this.ui.banner(`${r.name} 现 世`, 1.8);
       this.screenShake(0.5);
       this.effects.ring(this.player.pos, 0.6, 4, r.color, 0.8);
     }
-    this.ui.renderWeaponSlots();
-    this.autosave();
   }
 
   /** 双场景版本不启用 Boss */
@@ -1061,14 +1053,9 @@ export class Game {
   /** 江湖绝学：一圈剑气，消耗满战意或 60 真气 */
   castArt(): boolean {
     const p = this.player;
-    if (p.dead || !p.status.canAct || this.artCd > 0) return false;
+    if (!spendSkill(this, "art")) return false;
     const useRage = this.rage >= 100;
-    if (!useRage && p.qi < 60) {
-      this.toast(this.rage > 0 ? `战意 ${Math.round(this.rage)}/100，真气亦不足` : "战意与真气皆不足");
-      return false;
-    }
     if (useRage) this.rage = 0;
-    else p.qi -= 60;
     this.artCd = 9;
     p.invuln = Math.max(p.invuln, 0.5);
     this.bufferedBasic = false;
