@@ -481,7 +481,7 @@ test("遮挡只淡化命中的屋顶组，切图恢复共享材质；厚墙拉�
 function bindControls(t, game) {
   const canvas = Object.assign(new EventTarget(), { classList: { add() {}, remove() {} } });
   globalThis.window = Object.assign(new EventTarget(), { innerWidth: 800, innerHeight: 600 });
-  globalThis.document = Object.assign(new EventTarget(), { getElementById: () => canvas });
+  globalThis.document = Object.assign(new EventTarget(), { getElementById: () => new EventTarget() });
   t.after(() => { delete globalThis.window; delete globalThis.document; });
   Object.assign(game, {
     started: true, renderer: { domElement: canvas }, keys: new Set(), orbit: new OrbitCamera(),
@@ -648,6 +648,80 @@ function arena(t) {
   };
   return { ...ctx, tick, foes: game.enemies };
 }
+
+test("猎弓左键、J 和无指针点击共用 0.7 秒间隔，切回也不重置", t => {
+  const { game, p, key, send, canvas } = arena(t);
+  key("2");
+  p.stats.haste = 0;
+  const arrows = game.projectiles.pools.arrow.items;
+  const mouse = { button: 0, clientX: 400, clientY: 300 };
+  const click = () => {
+    send(canvas, "mousedown", mouse);
+    send(window, "mouseup", mouse);
+    send(canvas, "click", { ...mouse, detail: 1 });
+  };
+  for (let i = 0; i < 10; i++) {
+    game.time = i / 10;
+    if (i === 0 || i % 3 === 2) click();
+    else if (i % 3 === 1) { key("j"); send(window, "keyup", { key: "j" }); }
+    else send(canvas, "click", { detail: 0 });
+    if (i === 2) { key("1"); key("2"); }
+    assert.equal(arrows.length, i < 7 ? 1 : 2);
+    assert.ok(!p.drawing);
+  }
+  game.time = 1.4;
+  p.stats.haste = 0.4;
+  send(canvas, "click", { detail: 0 });
+  assert.equal(arrows.length, 3);
+  assert.ok(arrows.every(a => a.pierce === 0 && a.vel.length() === 24));
+  assert.ok(Math.abs(game.basicCd - 0.5) < 1e-6);
+});
+
+test("猎弓由起手键松弦，1.15 秒满弓；另一键不能抢放，拉弓、射出和命中不冒火花", t => {
+  const { game, p, foes, key, tick, send, canvas } = arena(t);
+  const mouse = { button: 0, clientX: 400, clientY: 300 };
+  const releaseJ = () => send(window, "keyup", { key: "j" });
+  const arrows = game.projectiles.pools.arrow.items;
+  game.effects.spark = () => assert.fail("猎弓普攻不应产生火花");
+  key("2");
+  key("j");
+  for (let i = 0; i < 68; i++) tick();
+  send(canvas, "mousedown", mouse);
+  send(window, "mouseup", mouse);
+  key("j", true);
+  assert.ok(p.drawT > 0.98 && p.drawT < 1 && p.weapon.nock.visible && !arrows.length);
+  tick();
+  assert.equal(p.drawT, 1);
+  releaseJ();
+  assert.equal(arrows.length, 1);
+  assert.deepEqual([arrows[0].pierce, arrows[0].vel.length()], [2, 58]);
+  const dummy = foes.spawnDummy(new Vector3(3, 0, 0));
+  send(canvas, "mousedown", mouse);
+  key("j");
+  releaseJ();
+  assert.ok(p.drawing && game.leftDown);
+  for (let i = 0; i < 69; i++) tick();
+  assert.equal(dummy.dummyHits, 1);
+  send(window, "mouseup", mouse);
+  assert.equal(arrows.length, 2);
+  assert.equal(arrows[1].pierce, 2);
+});
+
+test("J 蓄力在换兵、闪避、暂停和失焦时取消，松手不补箭", t => {
+  const { game, p, key, tick, send } = arena(t);
+  key("2");
+  for (const cancel of [() => {key("1"); key("2");}, () => send(window, "blur"),
+    () => {game.paused = true; game.paused = false;}, () => key(" ")]) {
+    key("j");
+    tick();
+    assert.ok(p.drawing);
+    cancel();
+    send(window, "keyup", { key: "j" });
+    tick();
+    assert.deepEqual([p.drawing, p.drawT, p.weapon.nock.visible, game.basicCd], [false, 0, false, 0]);
+    assert.equal(game.projectiles.pools.arrow.items.length, 0);
+  }
+});
 
 test("本机恢复点按账号隔离，不覆盖手动档，断网、写满和重开均保留正确状态", t => {
   const { game, p } = arena(t);

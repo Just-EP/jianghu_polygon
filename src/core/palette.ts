@@ -120,7 +120,7 @@ export const WEAPONS: Record<WeaponId, WeaponDef> = {
     ultDesc: "旋枪扫开周身敌人，再掷枪贯穿一线",
   },
   bow: {
-    id: "bow", name: "穿云猎弓", kind: "长弓", dmg: 22, interval: 0.55, range: 16, arc: 4,
+    id: "bow", name: "穿云猎弓", kind: "长弓", dmg: 22, interval: 0.7, range: 16, arc: 4,
     crit: 0.08, cd: 7, qi: 30, color: 0x8c6a45, accent: 0x7fd6c0,
     desc: "拉满即穿云", basicName: "蓄力箭", ultName: "漫天箭雨",
     ultDesc: "指定区域降下三波箭雨，满蓄力附带穿透",

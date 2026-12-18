@@ -358,11 +358,8 @@ export class Game {
       }
       if (k === "j") {
         if (!this.player.status.canAct) return;
-        if (this.weaponId === "bow") {
-          this.player.drawing = true;
-          this.player.drawT = 1;
-          releaseArrow(this);
-        } else this.tryBasic();
+        if (this.weaponId === "bow") this.beginDraw(false);
+        else this.tryBasic();
       }
       if (k === "e") {
         castUltimate(this);
@@ -437,6 +434,10 @@ export class Game {
 
     window.addEventListener("keyup", (e) => {
       this.keys.delete(key(e));
+      if ((key(e) === "j" || e.code === "KeyJ") && this.player.drawing && !this.leftDown) {
+        this.updateAim();
+        releaseArrow(this);
+      }
       if (e.key === "Alt" && this.orbitDrag?.button === 0) this.endOrbit();
     });
     window.addEventListener("blur", () => this.cancelInput());
@@ -494,7 +495,7 @@ export class Game {
       if (!this.started || this.paused || this.traveling || this.orbitDrag) return;
       point(e);
       if (e.button === 1 || (e.button === 0 && e.altKey)) {
-        if (this.leftDown) return;
+        if (this.leftDown || this.player.drawing) return;
         this.orbitDrag = { button: e.button, x: e.clientX, y: e.clientY };
         canvas.classList.add("orbiting");
         return;
@@ -505,11 +506,9 @@ export class Game {
       if (e.button === 2) {
         castUltimate(this);
       } else if (e.button === 0) {
-        this.leftDown = true;
-        if (this.weaponId === "bow") {
-          this.player.drawing = true;
-          this.player.drawT = 0;
-        } else {
+        if (this.weaponId === "bow") this.beginDraw(true);
+        else {
+          this.leftDown = true;
           this.tryBasic();
         }
       }
@@ -521,9 +520,7 @@ export class Game {
       this.updateAim();
       this.pointerDowns++;
       if (this.weaponId === "bow") {
-        this.player.drawing = true;
-        this.player.drawT = 0.85;
-        releaseArrow(this);
+        if (this.beginDraw(false)) releaseArrow(this);
       } else {
         this.tryBasic();
       }
@@ -548,6 +545,16 @@ export class Game {
 
     document.getElementById("respawn-btn")!.addEventListener("click", () => void this.respawn());
     // 开始 / 继续 由 AuthUI 接管，这里不再重复绑定
+  }
+
+  private beginDraw(mouse: boolean) {
+    const p = this.player;
+    if (p.drawing || p.dead || !p.status.canAct || p.dashing || p.anim === "finish") return false;
+    // 先按下的输入负责松弦，另一种输入不能重置蓄力或提前放箭。
+    this.leftDown = mouse;
+    p.drawing = true;
+    p.drawT = 0;
+    return true;
   }
 
   private tryBasic(pressed = true) {
@@ -1281,16 +1288,6 @@ export class Game {
     this.tryBasic(false);
     this.player.update(dt, move, this.aimAngle, moving);
     this.player.rig.root.updateMatrixWorld(true);
-
-    if (this.player.drawing) {
-      this.player.drawT = Math.min(1, this.player.drawT + dt / 1.15);
-      this.player.anim = "shoot";
-      this.player.animT = 0.2;
-      if (Math.random() < dt * 20) {
-        const tip = this.handPos().addScaledVector(this.player.dir, 0.5);
-        this.effects.spark(tip, 1, 0xfff0cc, 2, 0.6);
-      }
-    }
 
     this.scheduler.update(dt);
     this.stunHalos.begin();

@@ -154,6 +154,7 @@ export interface HitOpts {
   slow?: number;
   /** 流血层数（每层提供 5% 攻击的每跳伤害） */
   bleed?: number;
+  spark?: boolean;
   /** 削韧值（重击 / 破甲技专用） */
   poise?: number;
   /** 牵引：朝某点的速度冲量 */
@@ -661,7 +662,7 @@ export class EnemyManager {
       e.dummyTotal = (e.dummyTotal ?? 0) + dmg;
       e.dummyHits = (e.dummyHits ?? 0) + 1;
       const hp = e.pos.clone().setY(this.game.scenes.groundAt(e.pos.x, e.pos.z) + 1.35);
-      this.game.effects.spark(hp, crit ? 10 : 5, 0xffe6b0, crit ? 7 : 5);
+      if (opts.spark !== false) this.game.effects.spark(hp, crit ? 10 : 5, 0xffe6b0, crit ? 7 : 5);
       this.game.showDamage(hp, `${dmg}`, crit ? "crit" : "");
       if (e.dummyHits % 5 === 0) {
         this.game.showDamage(hp.clone().setY(hp.y + 0.45), `累计 ${e.dummyTotal}`, "chain");
@@ -757,7 +758,9 @@ export class EnemyManager {
 
     const isElite = e.elite || e.boss;
     const hitPos = e.pos.clone().setY(this.game.scenes.groundAt(e.pos.x, e.pos.z) + e.y + (e.boss ? 2.2 : isElite ? 1.6 : 1.05));
-    this.game.effects.spark(hitPos, crit ? 12 : 6, opts.color ?? (isBackstab ? 0xffd166 : C.paperDim), crit ? 8 : 5.5);
+    if (opts.spark !== false) {
+      this.game.effects.spark(hitPos, crit ? 12 : 6, opts.color ?? (isBackstab ? 0xffd166 : C.paperDim), crit ? 8 : 5.5);
+    }
     this.game.showDamage(hitPos, `${dmg}`, crit ? (isBackstab ? "backstab" : "crit") : "");
     if (resisted) this.game.showDamage(hitPos.clone().setY(hitPos.y + 0.42), "霸体·免疫", "resist");
     this.game.audio.hit(crit || isElite);
@@ -1529,7 +1532,8 @@ export class ProjectileSystem {
     return this.add("arrow", {
       kind: "arrow", pos, vel: dir.clone().normalize().multiplyScalar(speed),
       life: 2.4, radius: 0.24, dmg, owner, pierce, gravity: 0, spin: 0,
-      color: new THREE.Color(owner === "enemy" ? 0xff513b : 0xffcd67).multiplyScalar(1.95), onHit, extra,
+      color: owner === "enemy" ? new THREE.Color(0xff513b).multiplyScalar(1.95) : new THREE.Color(0xdff5ff),
+      onHit, extra: owner === "player" ? { ...extra, spark: false } : extra,
     });
   }
 
@@ -1613,7 +1617,7 @@ export class ProjectileSystem {
         }
         if (p.pos.y < this.game.scenes.groundAt(p.pos.x, p.pos.z) + 0.1) {
           if (p.kind === "arrow" || p.kind === "shuriken" || p.kind === "talisman") {
-            this.game.effects.spark(p.pos, 4, 0xbfb8a6, 3);
+            if (k !== "arrow" || p.owner !== "player") this.game.effects.spark(p.pos, 4, 0xbfb8a6, 3);
             dead = true;
           }
         }
@@ -1632,7 +1636,9 @@ export class ProjectileSystem {
         const pitch = -Math.atan2(p.vel.y, Math.hypot(p.vel.x, p.vel.z));
         d.rotation.set(pitch, yaw, 0, "YXZ");
         const width = k === "spear" ? 0.18 : k === "arrow" ? 0.066 : 0.098;
-        d.scale.set(width, width, k === "spear" ? 3.9 : k === "orb" ? 1 : 1.78);
+        const length = k === "arrow" && p.owner === "player" ? p.vel.length() * 0.065 :
+          k === "spear" ? 3.9 : k === "orb" ? 1 : 1.78;
+        d.scale.set(width, width, length);
         d.updateMatrix();
         this.tails.setMatrixAt(tailIndex, d.matrix);
         this.tails.setColorAt(tailIndex++, p.color);

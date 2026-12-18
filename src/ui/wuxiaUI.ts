@@ -141,7 +141,9 @@ export class WuxiaUI {
 
     const def = WEAPONS[this.game.weaponId];
     const skills = [
-      { key: "LMB", icon: SKILL_ICONS.basic, name: def.basicName },
+      def.id === "bow"
+        ? { key: "LMB / J", icon: ICONS.bow, name: def.basicName, skill: "bow" }
+        : { key: "LMB", icon: SKILL_ICONS.basic, name: def.basicName },
       { key: "RMB", icon: SKILL_ICONS.ult, name: def.ultName, skill: "ult" },
       { key: "空格", icon: SKILL_ICONS.dash, name: "闪避", skill: "dash" },
       { key: "Shift", icon: SKILL_ICONS.shadow, name: "掠影步", skill: "shadow" },
@@ -163,7 +165,13 @@ export class WuxiaUI {
 
   private updateSkills() {
     this.skillLabels.forEach(el => {
-      const { label } = skillState(this.game, el.dataset.cd as ActiveSkill);
+      let label: string;
+      if (el.dataset.cd === "bow") {
+        const cd = this.game.basicCd;
+        label = cd > 1e-6 ? Math.max(0.1, cd).toFixed(1) : "";
+      } else {
+        label = skillState(this.game, el.dataset.cd as ActiveSkill).label;
+      }
       if (el.textContent !== label) el.textContent = label;
     });
   }

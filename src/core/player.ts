@@ -476,6 +476,11 @@ export class Player {
     // ---- 状态异常 ----
     if (!this.status.canAct && (this.anim !== "none" || this.game.bufferedBasic || this.drawing)) this.interruptAttack();
     this.status.update(dt, (d) => this.takeDot(d));
+    if (this.drawing) {
+      this.drawT += dt / 1.15;
+      if (this.drawT >= 1 - 1e-6) this.drawT = 1;
+      this.startAnim("shoot", 0.24);
+    }
     const imp = this.status.consumeImpulse();
     if (imp) {
       this.pos.addScaledVector(imp.dir, imp.force * dt * 6);
@@ -860,9 +865,14 @@ export class Player {
       const pull = this.drawing ? this.drawT * 0.34 : 0;
       arr[5] = baseZ + pull;
       w.string.needsUpdate = true;
-      if (w.nock) {
+      if (w.nock && w.wind) {
         w.nock.visible = this.drawing;
         w.nock.position.z = baseZ + pull;
+        const span = 1 - this.drawT * 0.6;
+        w.wind.rotation.z = this.game.time * 4;
+        w.wind.scale.set(span, span, 1);
+        w.wind.material.opacity = 0.2 + this.drawT * 0.6;
+        w.bladeMats[0].emissiveIntensity = this.drawT === 1 ? 18 : 0.2;
       }
     }
 

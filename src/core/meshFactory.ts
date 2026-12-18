@@ -103,6 +103,7 @@ export interface WeaponModel {
   string?: THREE.BufferAttribute;
   /** 扣在弦上的箭（拉弓时显示） */
   nock?: THREE.Group;
+  wind?: THREE.Mesh<THREE.BufferGeometry, THREE.MeshBasicMaterial>;
   /** 强化流光材质（沿兵器轮廓的菲涅尔壳） */
   aura?: THREE.ShaderMaterial;
   bladeMats: THREE.MeshStandardMaterial[];
@@ -190,6 +191,7 @@ export function createWeapon(id: WeaponId, opts: { leftHand?: boolean } = {}): W
   let length = 2;
   let modelStringPos: THREE.BufferAttribute | undefined;
   let modelNock: THREE.Group | undefined;
+  let wind: WeaponModel["wind"];
 
   const steel = bladeMaterial(def.accent);
   bladeMats.push(steel);
@@ -329,7 +331,9 @@ export function createWeapon(id: WeaponId, opts: { leftHand?: boolean } = {}): W
       shaft.rotation.x = Math.PI / 2;
       shaft.position.z = -0.475;
       nock.add(shaft);
-      const head = new THREE.Mesh(new THREE.ConeGeometry(0.026, 0.12, 4), steel);
+      steel.color.setHex(0x496879);
+      steel.roughness = 0.85;
+      const head = new THREE.Mesh(new THREE.ConeGeometry(0.04, 0.14, 4), steel);
       head.rotation.x = -Math.PI / 2;
       head.position.z = -1;
       nock.add(head);
@@ -340,6 +344,22 @@ export function createWeapon(id: WeaponId, opts: { leftHand?: boolean } = {}): W
       }
       nock.position.set(0, 0.0, tipZ);
       nock.traverse((o) => { const m = o as THREE.Mesh; if (m.isMesh) m.castShadow = true; });
+      // 三道收尖的气流围绕箭轴汇向箭头，与搭箭一起隐藏。
+      const ribbon = new THREE.PlaneGeometry(1, 1, 24, 1);
+      const { position, uv } = ribbon.attributes;
+      for (let i = 0; i < position.count; i++) {
+        const t = uv.getX(i), a = 2.9 * t;
+        const r = 0.64 * t + (uv.getY(i) - 0.5) * 0.065 * Math.sin(Math.PI * t);
+        position.setXYZ(i, r * Math.cos(a), r * Math.sin(a), t * 1.1);
+      }
+      const streams = new GeoBuilder();
+      for (let i = 0; i < 3; i++) streams.add(ribbon, 0xd8f5ff, [0, 0, 0], [0, 0, TAU * i / 3]);
+      wind = new THREE.Mesh(streams.build(), new THREE.MeshBasicMaterial({
+        transparent: true, vertexColors: true, blending: THREE.AdditiveBlending,
+        side: THREE.DoubleSide, depthWrite: false,
+      }));
+      wind.position.z = -1;
+      nock.add(wind);
       d.add(nock);
       modelNock = nock;
 
@@ -401,7 +421,7 @@ export function createWeapon(id: WeaponId, opts: { leftHand?: boolean } = {}): W
     group.scale.x = -1;
   }
 
-  return { group, core: d, tip, length, bladeMats, string: modelStringPos, nock: modelNock };
+  return { group, core: d, tip, length, bladeMats, string: modelStringPos, nock: modelNock, wind };
 }
 
 /* ---------------------------------------------------------------------

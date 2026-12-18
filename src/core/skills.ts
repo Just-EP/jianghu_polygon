@@ -417,27 +417,28 @@ export function basicAttack(game: Game): boolean {
 /** 弓：松开蓄力 */
 export function releaseArrow(game: Game) {
   const p = game.player;
-  const t = clamp(p.drawT, 0, 1);
+  if (!p.drawing) return;
+  const t = p.drawT;
   p.drawing = false;
   p.drawT = 0;
-  if (p.dead || !p.status.canAct) return;
+  // 可以提前搭箭，但冷却未结束就松手不会排队补射。
+  if (game.weaponId !== "bow" || game.basicCd > 1e-6 || p.dead || !p.status.canAct) return;
   p.facing = game.aimAngle;
   const speed = 24 + 34 * t;
   const mul = 0.75 + 1.25 * t;
-  const pierce = t > 0.97 ? 2 : 0;
+  const pierce = t === 1 ? 2 : 0;
   const from = game.handPos().addScaledVector(p.dir, 0.4);
   const charged = t > 0.55;
   const arrow = game.projectiles.spawnArrow(
-    from, p.dir, speed, T(game, mul), "player", pierce,
-    (target) => { game.effects.spark(target.pos.clone().setY(target.pos.y + 1.2), 6, 0xfff0cc, 4); },
-    charged ? { slow: 2.0, poise: 12 } : undefined
+    from, p.dir, speed, T(game, mul), "player", pierce, undefined,
+    charged ? { slow: 2, poise: 12 } : undefined
   );
-  if (arrow) arrow.vel.y = 0;
+  if (!arrow) return;
+  p.startAnim("shoot", 0.24);
   game.trailTimer = 0;
   game.basicCd = WEAPONS.bow.interval / (1 + p.stats.haste);
   game.audio.slash(0.9 + t * 0.6, 1.8 - t * 0.4);
-  game.effects.spark(from, 8, 0xfff0cc, 6, 0.3);
-  if (t > 0.97) game.showBanner("满 蓄 · 穿 云");
+  if (pierce) game.showBanner("满 蓄 · 穿 云");
 }
 
 /* =======================================================================
@@ -1068,7 +1069,7 @@ export const WEAPON_HINT: Record<WeaponId, string> = {
   odachi: "左键：长刀大劈　右键：居合瞬步 + 延迟爆发",
   katana: "左键：疾风快刀叠流血　右键：燕返连斩五敌",
   spear: "左键：中平枪（枪尖暴击）　右键：扫枪 + 掷枪",
-  bow: "按住左键蓄力，松开射出　右键：漫天箭雨",
+  bow: "按住左键或 J 蓄力，松开射出　右键：漫天箭雨",
   claw: "左键：半径 3.8 甩爪　右键：飞索拉扯 / 突进",
   shuriken: "左键：连珠镖　右键：命中弹射四次",
   knuckles: "左键：寸拳吸附　右键：崩山劲隔山打牛",
