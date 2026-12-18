@@ -434,6 +434,7 @@ export function releaseArrow(game: Game) {
     charged ? { slow: 2, poise: 12 } : undefined
   );
   if (!arrow) return;
+  arrow.color.multiplyScalar(0.28 + 0.72 * t);
   p.startAnim("shoot", 0.24);
   game.trailTimer = 0;
   game.basicCd = WEAPONS.bow.interval / (1 + p.stats.haste);

@@ -677,6 +677,36 @@ test("猎弓左键、J 和无指针点击共用 0.7 秒间隔，切回也不重�
   assert.ok(Math.abs(game.basicCd - 0.5) < 1e-6);
 });
 
+test("猎弓轻点只搭箭，超过 0.2 秒才聚气，满弓箭头和箭迹更亮", t => {
+  const { game, p, key, tick, send, canvas } = arena(t);
+  key("2");
+  const { nock, wind, bladeMats } = p.weapon;
+  const mouse = { button: 0, clientX: 400, clientY: 300 };
+  const frames = n => { for (let i = 0; i < n; i++) tick(); };
+  send(canvas, "mousedown", mouse);
+  frames(12);
+  assert.ok(nock.visible && !wind.visible);
+  const dim = bladeMats[0].emissiveIntensity;
+  send(window, "mouseup", mouse);
+  const [quick] = game.projectiles.pools.arrow.items;
+  assert.ok(Math.abs(quick.vel.length() - (24 + 34 * 0.2 / 1.15)) < 1e-6);
+  key("j");
+  frames(12);
+  assert.ok(!wind.visible);
+  tick();
+  assert.ok(wind.visible && wind.material.opacity > 0 && wind.material.opacity < 0.01);
+  frames(27);
+  const mid = wind.material.opacity;
+  assert.ok(mid > 0.1 && bladeMats[0].emissiveIntensity === dim);
+  frames(29);
+  assert.ok(wind.material.opacity > mid && bladeMats[0].emissiveIntensity > dim);
+  send(window, "keyup", { key: "j" });
+  const full = game.projectiles.pools.arrow.items.at(-1);
+  assert.ok(full.color.b > quick.color.b && full.vel.length() === 58);
+  tick();
+  assert.ok(!nock.visible && !wind.visible);
+});
+
 test("猎弓由起手键松弦，1.15 秒满弓；另一键不能抢放，拉弓、射出和命中不冒火花", t => {
   const { game, p, foes, key, tick, send, canvas } = arena(t);
   const mouse = { button: 0, clientX: 400, clientY: 300 };

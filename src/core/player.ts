@@ -14,6 +14,8 @@ import { angleLerp, clamp, damp, lerp, smoothstep, TAU } from "./mathx";
 
 type AnimKind = "none" | "slash" | "swipe" | "thrust" | "shoot" | "slam" | "cast" | "parry" | "finish";
 
+const BOW_DRAW_TIME = 1.15;
+
 const GRIP: Record<WeaponId, { rot: [number, number, number]; pos: [number, number, number]; scale?: number }> = {
   greatsword: { rot: [1.62, 0, 0.12], pos: [0, -0.02, 0] },
   sword: { rot: [1.68, 0, 0.1], pos: [0, 0, 0] },
@@ -477,7 +479,7 @@ export class Player {
     if (!this.status.canAct && (this.anim !== "none" || this.game.bufferedBasic || this.drawing)) this.interruptAttack();
     this.status.update(dt, (d) => this.takeDot(d));
     if (this.drawing) {
-      this.drawT += dt / 1.15;
+      this.drawT += dt / BOW_DRAW_TIME;
       if (this.drawT >= 1 - 1e-6) this.drawT = 1;
       this.startAnim("shoot", 0.24);
     }
@@ -868,10 +870,13 @@ export class Player {
       if (w.nock && w.wind) {
         w.nock.visible = this.drawing;
         w.nock.position.z = baseZ + pull;
-        const span = 1 - this.drawT * 0.6;
+        // 快射也正常拉弦，只推迟聚气表现。
+        const focus = smoothstep(0.2 / BOW_DRAW_TIME, 1, this.drawT);
+        w.wind.visible = focus > 0;
+        const span = 1 - focus * 0.6;
         w.wind.rotation.z = this.game.time * 4;
         w.wind.scale.set(span, span, 1);
-        w.wind.material.opacity = 0.2 + this.drawT * 0.6;
+        w.wind.material.opacity = focus * 0.8;
         w.bladeMats[0].emissiveIntensity = this.drawT === 1 ? 18 : 0.2;
       }
     }
