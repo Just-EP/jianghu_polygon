@@ -11,8 +11,9 @@ import {
 } from "./ProceduralProps";
 import { CollisionWorld } from "./collision";
 import { applyWind } from "./world";
+import { bankDistance, buildCreek, villageBed, villageHeight } from "./village";
 import { rand, randInt, setFlatGround, TAU, terrainHeight } from "./mathx";
-import { buildCapitalCity, CAPITAL_DUMMY_POINTS, CAPITAL_PLATFORMS, makeCapitalDummyVisual, type CapitalOut } from "./CapitalCityBuilder";
+import { buildCapitalCity, plazaHeight, CAPITAL_DUMMY_POINTS, CAPITAL_PLATFORMS, makeCapitalDummyVisual, type CapitalOut } from "./CapitalCityBuilder";
 export { CAPITAL_DUMMY_POINTS };
 export type { LiteInteractable } from "./CapitalCityBuilder";
 import type { MinionKind } from "./meshFactory";
@@ -129,12 +130,14 @@ export class SceneManager {
   private forgeRefs: ForgeRefs | null = null;
   private fireLight: THREE.PointLight | null = null;
   private windUniforms = { uTime: { value: 0 } };
-  private time = 0;
-  private npcs: HeroRig[] = [];
+  private elapsed: Record<SceneId, number> = { village: 0, wilderness: 0, canyon: 0, temple: 0, capital: 0 };
+  private villageNpcs: HeroRig[] = [];
+  private creek!: (t: number) => void;
+  private smoke: THREE.Mesh<THREE.IcosahedronGeometry, THREE.MeshBasicMaterial>[] = [];
   private idleVel = new THREE.Vector3();
   private dummySand = new THREE.Object3D();
 
-  /** 三套独立碰撞世界，切场景时只启用当前那套 */
+  /** 五套独立碰撞世界，切场景时只启用当前那套 */
   private colVillage = new CollisionWorld();
   private colWild = new CollisionWorld();
   private colCanyon = new CollisionWorld();
@@ -154,11 +157,8 @@ export class SceneManager {
 
   /** 地面高度：地形 + 祭坛、石雕与可登高平台 */
   groundAt(x: number, z: number): number {
-    let h = terrainHeight(x, z);
-    if (this.current === "capital") {
-      const r = Math.hypot(x, z);
-      if (r < 15.3) h = r < 14.6 ? 0.3 : 0.16;
-    }
+    let h = this.current === "village" ? villageHeight(x, z) : terrainHeight(x, z);
+    if (this.current === "capital") h = Math.max(h, plazaHeight(x, z));
     const disk = this.current === "village" ? this.villageInlay : this.current === "temple" ? this.templeInlay : null;
     if (disk && Math.hypot(x - disk.position.x, z - disk.position.z) < disk.scale.x) return disk.position.y;
     if (this.current === "canyon" && this.altar) {
@@ -236,21 +236,25 @@ export class SceneManager {
     const col = this.colVillage;
     const avoid: KeepOut[] = [];
 
-    const ground = buildGround(130, 150, terrainHeight, "village");
+    const ground = buildGround(130, 184, villageBed, "village");
     root.add(ground);
 
+    this.creek = buildCreek(root, col);
+
     // 广场 + 主街的青石板铺装
-    root.add(createStonePavement(-10.5, 10.5, -10.5, 10.5, 1.62,
-      (x, z) => Math.hypot(x, z) < 8.8, 0x899290));
+    root.add(createStonePavement(-10, 10, -10, 10, 2.22,
+      (x, z) => Math.hypot(x, z) < 8.8 && bankDistance(x, z) > 3.5, 0x899290));
     this.villageInlay.position.y = 0.255;
     root.add(this.villageInlay);
-    root.add(createStonePavement(-3.9, 3.9, -33, -8, 1.62,
-      (x, z) => Math.abs(x) < 3.3, 0x8c8c85));
+    root.add(createStonePavement(-3.9, 3.9, -33.95, -12, 1.62,
+      (x, z) => Math.abs(x) < 3.3 && z < -11.6, 0x8c8c85));
     root.add(createStonePavement(-3.9, 3.9, 8, 30, 1.62,
       (x, z) => Math.abs(x) < 3.3, 0x8c8c85));
 
     // 四条入户小径（连到主干道石板路）
-    root.add(createStonePavement(-18.6, -3.1, -9.9, -8.1, 1.3, () => true, 0x8c8c85));
+    root.add(createStonePavement(-19.3, -4.2, -13.6, -8.1, 1.3,
+      (x, z) => ((x < -8 && z > -8.6) || (x > -10.2 && z < -10.8) || Math.abs(x + 9.3) < 1.3)
+        && bankDistance(x, z) > 3.1, 0x8c8c85));
     root.add(createStonePavement(-16.2, -3.1, 10.2, 15.8, 1.35, () => true, 0x8c8c85));
     root.add(createStonePavement(3.1, 15.4, 9.8, 17.8, 1.35, () => true, 0x8c8c85));
     root.add(createStonePavement(3.1, 16.4, -15.8, -12.2, 1.35, () => true, 0x8c8c85));
@@ -259,7 +263,7 @@ export class SceneManager {
     this.addMountains(root, 0x9fb0aa, 84);
 
     // 广场石灯
-    for (const [x, z] of [[7.6, 7.6], [-7.6, 7.6], [7.6, -7.6], [-7.6, -7.6]] as const) {
+    for (const [x, z] of [[7.6, 7.6], [-7.6, 7.6], [4.4, -16.6], [-4.4, -15.2]] as const) {
       const l = this.makeStoneLamp();
       const y = terrainHeight(x, z);
       l.position.set(x, y, z);
@@ -327,7 +331,7 @@ export class SceneManager {
     const groomTag = makeNameTag("驿站马夫", "#ffe08a");
     groomTag.position.set(0, 2.5, 0);
     groom.root.add(groomTag);
-    this.npcs.push(groom.rig);
+    this.villageNpcs.push(groom.rig);
     col.addCircle(groomPos.x, groomPos.z, 0.42);
     this.stored.push({
       id: "groom", label: "与驿站马夫交谈", kind: "npc",
@@ -395,7 +399,7 @@ export class SceneManager {
     const smithTag = makeNameTag("铁匠", "#ffe08a");
     smithTag.position.set(0, 2.5, 0);
     smith.root.add(smithTag);
-    this.npcs.push(smith.rig);
+    this.villageNpcs.push(smith.rig);
     col.addCircle(sv.x, sv.z, 0.42);
     this.stored.push({
       id: "smith", label: "与铁匠交谈", kind: "npc",
@@ -412,13 +416,10 @@ export class SceneManager {
     house.rotation.y = hRot;
     root.add(house);
     col.addBox(hv.x, hv.z, 4.6, 3.6, hRot);
-    col.addBox(hv.x, hv.z + 6.4, 7.4, 0.25);
-    col.addBox(hv.x - 7.4, hv.z + 1.0, 0.25, 6.0);
-    col.addBox(hv.x + 7.4, hv.z + 1.0, 0.25, 6.0);
     avoid.push({ x: hv.x, z: hv.z, r: 9.0 });
     // 院墙
     const fence = new THREE.Group();
-    this.makeFence(fence, hv.x, hv.z + 1.4, 15, 12);
+    this.makeFence(fence, col, hv.x, hv.z + 1.4, 15, 12);
     fence.position.y = terrainHeight(hv.x, hv.z);
     root.add(fence);
     // 院内小物
@@ -447,7 +448,7 @@ export class SceneManager {
     const elderTag = makeNameTag("村长", "#ffe08a");
     elderTag.position.set(0, 2.5, 0);
     elder.root.add(elderTag);
-    this.npcs.push(elder.rig);
+    this.villageNpcs.push(elder.rig);
     col.addCircle(ev.x, ev.z, 0.42);
     this.stored.push({
       id: "elder", label: "与村长交谈", kind: "npc",
@@ -481,15 +482,15 @@ export class SceneManager {
 
     // 竹丛 / 灌木 / 碎石
     this.scatterBushes(root, 46, 11, 36, (x, z) =>
-      groundMask(x, z, "village").green < 0.45 ||
+      bankDistance(x, z) < 3.6 || groundMask(x, z, "village").green < 0.8 ||
       avoid.some((k) => Math.hypot(x - k.x, z - k.z) < k.r * 0.8));
     this.scatterRocks(root, 8, 12, 32, col, avoid);
 
     // 植被
     this.scatterCover(root, "village", avoid, [
-      { geo: createGrassTuftGeometry(), count: 22000, rMin: 4, rMax: 40, scale: [0.95, 1.6], scaleY: [0.7, 1.25], sway: 0.3 },
+      { geo: createGrassTuftGeometry(), count: 10500, rMin: 4, rMax: 40, scale: [0.95, 1.6], scaleY: [0.7, 1.25], sway: 0.3 },
       { geo: createTallGrassGeometry(), count: 900, rMin: 7, rMax: 38, scale: [0.8, 1.35], scaleY: [0.6, 1.0], sway: 0.4 },
-      { geo: createFlowerGeometry(0xf7f3e2), count: 1700, rMin: 5, rMax: 38, scale: [0.85, 1.5], scaleY: [0.75, 1.3], sway: 0.28 },
+      { geo: createFlowerGeometry(0xf7f3e2), count: 960, rMin: 5, rMax: 38, scale: [0.85, 1.5], scaleY: [0.75, 1.3], sway: 0.28 },
       { geo: createFernGeometry(), count: 480, rMin: 6, rMax: 36, scale: [0.8, 1.35], scaleY: [0.8, 1.2], sway: 0.34 },
     ]);
   }
@@ -1093,6 +1094,15 @@ export class SceneManager {
     }
     // 屋顶
     this.folkRoof(g, W, D, 0.3 + H + 0.05);
+    box(g, 0.68, 2.1, 0.68, LP(0x795b4c), 2.6, 5.2, -1.5);
+    box(g, 0.86, 0.2, 0.86, LP(0x514842), 2.6, 6.2, -1.5);
+    for (let i = 0; i < 5; i++) {
+      const puff = new THREE.Mesh(new THREE.IcosahedronGeometry(1), new THREE.MeshBasicMaterial({
+        color: 0xfff6e2, transparent: true, depthWrite: false, opacity: 0,
+      }));
+      this.smoke.push(puff);
+      g.add(puff);
+    }
     // 门
     box(g, 1.9, 2.5, 0.16, LP(0x4a3220, { roughness: 0.92 }), 0, 1.55, D / 2 + 0.02);
     box(g, 0.8, 2.3, 0.06, LP(0x6b4a2e, { roughness: 0.9 }), -0.46, 1.55, D / 2 + 0.1);
@@ -1257,7 +1267,7 @@ export class SceneManager {
   }
 
   /** 低矮木栅栏（院墙），留出南向门洞 */
-  private makeFence(g: THREE.Group, cx: number, cz: number, w: number, d: number) {
+  private makeFence(g: THREE.Group, col: CollisionWorld, cx: number, cz: number, w: number, d: number) {
     const h = 1.05;
     const post = (x: number, z: number) => {
       cyl(g, 0.07, 0.09, h, 5, LP(0x5a4028, { roughness: 0.94 }), x, h / 2, z);
@@ -1265,6 +1275,7 @@ export class SceneManager {
     const rail = (x0: number, z0: number, x1: number, z1: number) => {
       const len = Math.hypot(x1 - x0, z1 - z0);
       const ry = Math.atan2(x1 - x0, z1 - z0);
+      col.addBox((x0 + x1) / 2, (z0 + z1) / 2, 0.13, len / 2 + 0.1, ry);
       for (const yy of [0.42, 0.8]) {
         box(g, 0.06, 0.08, len, LP(0x6b4a2e, { roughness: 0.93 }), (x0 + x1) / 2, yy, (z0 + z1) / 2, ry);
       }
@@ -1272,7 +1283,10 @@ export class SceneManager {
     // 北 / 东 / 西 三面 + 南面留门洞
     const n = Math.max(2, Math.round(w / 1.1));
     for (let i = 0; i <= n; i++) post(cx - w / 2 + (i * w) / n, cz - d / 2);
-    for (let i = 0; i <= n; i++) post(cx - w / 2 + (i * w) / n, cz + d / 2);
+    for (let i = 0; i <= n; i++) {
+      const dx = (i * w) / n - w / 2;
+      if (Math.abs(dx) > 2.2) post(cx + dx, cz + d / 2);
+    }
     for (let i = 1; i < n; i++) post(cx - w / 2, cz - d / 2 + (i * d) / n), post(cx + w / 2, cz - d / 2 + (i * d) / n);
     rail(cx - w / 2, cz - d / 2, cx + w / 2, cz - d / 2);
     rail(cx - w / 2, cz - d / 2, cx - w / 2, cz + d / 2);
@@ -1286,8 +1300,6 @@ export class SceneManager {
       cap.position.set(cx + sx, 1.72, cz + d / 2);
       g.add(cap);
     }
-    // 碰撞
-    return { w, d };
   }
 
   /** 院内小物：石磨 / 水缸 / 簸箕 */
@@ -1379,15 +1391,18 @@ export class SceneManager {
     const mesh = new THREE.InstancedMesh(geo, LPVertex({ roughness: 0.96 }), count);
     mesh.castShadow = mesh.receiveShadow = true;
     const d = new THREE.Object3D();
-    for (let k = 0; k < count; k++) {
+    mesh.count = 0;
+    for (let k = 0; mesh.count < count && k < count * 8; k++) {
       const a = rand(0, TAU), r = rand(rMin, rMax);
       const x = Math.cos(a) * r, z = Math.sin(a) * r;
+      if (bankDistance(x, z) < 4 || groundMask(x, z, "village").green < 0.8 ||
+          avoid.some(p => Math.hypot(x - p.x, z - p.z) < p.r + 1)) continue;
       d.position.set(x, terrainHeight(x, z) + 0.1, z);
       d.rotation.set(0, rand(0, TAU), 0);
       const s = rand(0.5, 1.2);
       d.scale.set(s, s * 0.8, s);
       d.updateMatrix();
-      mesh.setMatrixAt(k, d.matrix);
+      mesh.setMatrixAt(mesh.count++, d.matrix);
       col.addCircle(x, z, 0.8 * s);
       avoid.push({ x, z, r: s * 1.6 });
     }
@@ -1428,6 +1443,7 @@ export class SceneManager {
         wind: this.windUniforms,
         accept: (x, z) => {
           if (Math.hypot(x, z) > rLimit) return false;
+          if (mode === "village" && bankDistance(x, z) < 3.1) return false;
           const m = groundMask(x, z, mode);
           if (m.green < 0.62) return false;
           for (const k of avoid) {
@@ -1448,7 +1464,6 @@ export class SceneManager {
     for (const it of out.interactables) {
       this.stored.push({ ...it, kind: it.kind as Interactable["kind"] });
     }
-    for (const rig of out.npcs) this.npcs.push(rig);
     this.platforms = CAPITAL_PLATFORMS.slice();
     // 演武场三具试炼木桩（靶子由 EnemyManager 生成）
     for (const d of CAPITAL_DUMMY_POINTS) {
@@ -1754,7 +1769,7 @@ export class SceneManager {
       return `${label}${hit ? "+" : "-"}${Math.hypot(t.x - x, t.z - z).toFixed(2)}`;
     };
     const parts = this.current === "village"
-      ? [probe("房", -15, -5), probe("柱", -6.06, -7.82), probe("墙", 12.6, -8.59), probe("石", 7.6, 7.6)]
+      ? [probe("房", -18, -16), probe("门", -18, -8.6), probe("桥", 0, -7.6), probe("栏", 2.16, -7.6)]
       : [probe("碑", 1.9, 25.5), probe("碑", 1.9, -22.5)];
     return `col ${col.staticCount}/${col.dynamic.length} dyn ${parts.join(" ")}`;
   }
@@ -1773,24 +1788,51 @@ export class SceneManager {
   }
 
   update(dt: number) {
-    this.time += dt;
-    this.windUniforms.uTime.value = this.time;
+    this.elapsed[this.current] += dt;
+    const time = this.elapsed[this.current];
+    this.windUniforms.uTime.value = time;
 
-    // NPC 呼吸 / 发尾 / 衣摆（速度为零 → 原地轻微摆动）
-    for (const n of this.npcs) n.updateSecondary(dt, this.idleVel, false, 0);
+    if (this.current === "village") {
+      for (const n of this.villageNpcs) n.updateSecondary(dt, this.idleVel, false, 0);
+      this.creek(time);
+      this.smoke.forEach((puff, i) => {
+        const k = (time * 0.23 + i * 0.2) % 1;
+        puff.position.set(2.6 + k * k * 2, 6.36 + k * 4, -1.5 + k * Math.sin(time + i) * 0.35);
+        puff.material.opacity = (1 - k) * 0.38;
+        puff.scale.setScalar(0.26 + k * 0.85);
+      });
 
-    this.capitalFx?.update(dt, this.time);
+      // 灯笼摇曳
+      for (const l of this.lanterns) {
+        l.pivot.rotation.z = Math.sin(time * 1.6 + l.phase) * 0.09;
+        l.pivot.rotation.x = Math.cos(time * 1.3 + l.phase) * 0.06;
+        l.light.intensity = 12 + Math.sin(time * 3.4 + l.phase) * 3;
+      }
+
+      // 炉火闪烁
+      if (this.forgeRefs && this.fireLight) {
+        const f = 0.72 + Math.sin(time * 9.1) * 0.12 + Math.sin(time * 21.7) * 0.07;
+        this.forgeRefs.light.intensity = 14 * f + 4;
+        for (const m of this.forgeRefs.fire) {
+          const mat = m.material as THREE.MeshStandardMaterial;
+          mat.emissiveIntensity = 1.7 + f * 0.9;
+        }
+      }
+    } else if (this.current === "capital" && this.capitalFx) {
+      for (const n of this.capitalFx.npcs) n.updateSecondary(dt, this.idleVel, false, 0);
+      this.capitalFx.update(dt, time);
+    }
 
     // 古刹：鬼火呼吸 + 纸灰飘落
     if (this.current === "temple") {
       for (const f of this.templeFires) {
-        f.light.intensity = f.base * (0.82 + Math.sin(this.time * 2.6 + f.light.position.x) * 0.18);
+        f.light.intensity = f.base * (0.82 + Math.sin(time * 2.6 + f.light.position.x) * 0.18);
       }
       if (this.templeLeaves) {
         const attr = this.templeLeaves.geometry.getAttribute("position") as THREE.BufferAttribute;
         for (let i = 0; i < attr.count; i++) {
           let y = attr.getY(i) - dt * (0.5 + (i % 5) * 0.12);
-          let x = attr.getX(i) + Math.sin(this.time * 0.7 + i * 0.6) * dt * 0.45;
+          let x = attr.getX(i) + Math.sin(time * 0.7 + i * 0.6) * dt * 0.45;
           if (y < 0) {
             y = 22 + rand(0, 4);
             x = rand(-42, 42);
@@ -1802,27 +1844,10 @@ export class SceneManager {
       }
     }
 
-    // 灯笼摇曳
-    for (const l of this.lanterns) {
-      l.pivot.rotation.z = Math.sin(this.time * 1.6 + l.phase) * 0.09;
-      l.pivot.rotation.x = Math.cos(this.time * 1.3 + l.phase) * 0.06;
-      l.light.intensity = 12 + Math.sin(this.time * 3.4 + l.phase) * 3;
-    }
-
-    // 炉火闪烁
-    if (this.forgeRefs && this.fireLight) {
-      const f = 0.72 + Math.sin(this.time * 9.1) * 0.12 + Math.sin(this.time * 21.7) * 0.07;
-      this.forgeRefs.light.intensity = 14 * f + 4;
-      for (const m of this.forgeRefs.fire) {
-        const mat = m.material as THREE.MeshStandardMaterial;
-        mat.emissiveIntensity = 1.7 + f * 0.9;
-      }
-    }
-
     // 祭坛符文与风沙
-    if (this.altar) {
+    if (this.current === "canyon" && this.altar) {
       this.altar.ring.rotation.z += dt * 0.5;
-      const pulse = 0.24 + Math.sin(this.time * 1.9) * 0.1;
+      const pulse = 0.24 + Math.sin(time * 1.9) * 0.1;
       (this.altar.ring.material as THREE.MeshBasicMaterial).opacity = pulse;
       (this.altar.glow.material as THREE.MeshBasicMaterial).opacity = pulse * 0.25;
     }
@@ -1846,10 +1871,11 @@ export class SceneManager {
 
     // 传送光圈
     for (const p of this.portals) {
+      if (!p.group.parent?.visible) continue;
       p.runes.rotation.z += dt * 0.9;
-      p.ring.scale.setScalar(1 + Math.sin(this.time * 2.2) * 0.05);
+      p.ring.scale.setScalar(1 + Math.sin(time * 2.2) * 0.05);
       const mat = p.ring.material as THREE.MeshBasicMaterial;
-      mat.opacity = 0.4 + Math.sin(this.time * 2.6) * 0.14;
+      mat.opacity = 0.4 + Math.sin(time * 2.6) * 0.14;
     }
   }
 }

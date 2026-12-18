@@ -447,6 +447,10 @@ export class RPCPanels {
         </div>
         <div class="camera-help">中键或 Alt / Option + 左键拖动旋转 · 滚轮缩放</div>
       </div>
+      <div class="menu-section row display">
+        <label>阴影质量 <select name="shadow"><option value="2048">高</option><option value="1024">低</option></select></label>
+        <label>震屏强度 <select name="shake"><option value="1">100%</option><option value="0.5">50%</option><option value="0">关闭</option></select></label>
+      </div>
       <div class="menu-section">
         <div class="row">角色配色
           <button class="menu-link" data-act="outline">描边：${this.game.outlineOn ? "开" : "关"}</button>
@@ -468,6 +472,12 @@ export class RPCPanels {
         <button class="menu-link" data-act="logout">退出登录</button>
       </div>`;
     this.menuEl.querySelector(".account")!.textContent = who;
+    const shadow = this.menuEl.querySelector<HTMLSelectElement>('[name="shadow"]')!;
+    const shake = this.menuEl.querySelector<HTMLSelectElement>('[name="shake"]')!;
+    shadow.value = String(this.game.env.shadowSize);
+    shake.value = String(this.game.shakeScale);
+    shadow.onchange = shake.onchange = () => this.game.setDisplay(shadow.value === "1024", Number(shake.value));
+
     this.menuEl.querySelectorAll<HTMLElement>("[data-camera]").forEach(btn => {
       btn.addEventListener("click", () => {
         this.game.setCamera(btn.dataset.camera as CameraPreset);

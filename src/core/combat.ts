@@ -1,6 +1,5 @@
 import * as THREE from "three";
 import type { Game } from "./game";
-import { C } from "./palette";
 import { clamp, pointToSegmentDist, rand, TAU } from "./mathx";
 import { modelYaw, poseEnemy, strideAt } from "./enemyMotion";
 import { createMinionRig, createBoss, createTalismanGeometry, type MinionKind, type EnemyRig, type BossRig } from "./meshFactory";
@@ -662,7 +661,7 @@ export class EnemyManager {
       e.dummyTotal = (e.dummyTotal ?? 0) + dmg;
       e.dummyHits = (e.dummyHits ?? 0) + 1;
       const hp = e.pos.clone().setY(this.game.scenes.groundAt(e.pos.x, e.pos.z) + 1.35);
-      if (opts.spark !== false) this.game.effects.spark(hp, crit ? 10 : 5, 0xffe6b0, crit ? 7 : 5);
+      if (opts.spark !== false && e.dummyKind === "armor") this.game.effects.spark(hp, 4, 0xffe6b0, 4);
       this.game.showDamage(hp, `${dmg}`, crit ? "crit" : "");
       if (e.dummyHits % 5 === 0) {
         this.game.showDamage(hp.clone().setY(hp.y + 0.45), `累计 ${e.dummyTotal}`, "chain");
@@ -672,6 +671,7 @@ export class EnemyManager {
       return;
     }
 
+    let blocked = false;
     // 执棍武僧架势格挡：正面减伤 50%（绕背 / 破韧 / 控制可破）
     if (e.kind === "monk" && e.state === "windup" && !staggered) {
       const vx = this.game.player.pos.x - e.pos.x;
@@ -679,6 +679,7 @@ export class EnemyManager {
       const len = Math.hypot(vx, vz) || 1;
       const dot = (vx / len) * Math.sin(e.yaw) + (vz / len) * Math.cos(e.yaw);
       if (dot > 0.35) {
+        blocked = true;
         amount *= 0.5;
         this.game.showDamage(e.pos.clone().setY(this.game.scenes.groundAt(e.pos.x, e.pos.z) + 2.0), "格挡", "");
       }
@@ -758,8 +759,8 @@ export class EnemyManager {
 
     const isElite = e.elite || e.boss;
     const hitPos = e.pos.clone().setY(this.game.scenes.groundAt(e.pos.x, e.pos.z) + e.y + (e.boss ? 2.2 : isElite ? 1.6 : 1.05));
-    if (opts.spark !== false) {
-      this.game.effects.spark(hitPos, crit ? 12 : 6, opts.color ?? (isBackstab ? 0xffd166 : C.paperDim), crit ? 8 : 5.5);
+    if (opts.spark !== false && (blocked || e.kind === "bronze")) {
+      this.game.effects.spark(hitPos, blocked ? 8 : 4, opts.color ?? 0xffe6b0, blocked ? 6 : 4);
     }
     this.game.showDamage(hitPos, `${dmg}`, crit ? (isBackstab ? "backstab" : "crit") : "");
     if (resisted) this.game.showDamage(hitPos.clone().setY(hitPos.y + 0.42), "霸体·免疫", "resist");
@@ -846,8 +847,12 @@ export class EnemyManager {
     }
     e.status.clear();
     const pos = e.pos.clone();
-    this.game.effects.spark(pos.clone().setY(1.1), e.boss ? 40 : 16, e.boss ? 0xff9a3c : 0xc04851, 8, 0.8, e.boss ? 2 : 1);
-    this.game.effects.ring(pos, 0.5, e.boss ? 4 : 1.6, e.boss ? 0xffb35a : 0x8f2f37, 0.5);
+    if (e.boss || e.elite) {
+      this.game.effects.spark(pos.clone().setY(pos.y + 1.1), e.boss ? 40 : 16, e.boss ? 0xff9a3c : 0xc04851, 8, 0.8, e.boss ? 2 : 1);
+      this.game.effects.ring(pos, 0.5, e.boss ? 4 : 1.6, e.boss ? 0xffb35a : 0x8f2f37, 0.5);
+    } else {
+      this.game.effects.ring(pos, 0.3, 0.95, 0x8f2f37, 0.28);
+    }
     if (e.boss) {
       this.game.screenShake(1.2);
       this.game.audio.roar();

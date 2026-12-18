@@ -778,6 +778,8 @@ kbd {
 .menu { width: min(440px, 90vw); max-height: 92vh; text-align: center; }
 .menu .summary { font-size: 14px; color: #635741; line-height: 1.6; overflow-wrap: anywhere; }
 .menu-section { border-top: 1px dashed #b4a789; margin: 14px 0; padding-top: 12px; }
+.menu .display { flex-wrap: wrap; gap: 8px; }
+.menu select { cursor: pointer; font: 15px var(--font-cn); color: var(--ink); background: #faf3df; border: 1px solid #a29580; padding: 4px 8px; }
 .menu-grid { display: grid; gap: 8px; }
 .menu-grid.cameras { grid-template-columns: repeat(3, 1fr); margin: 9px 0; }
 .menu-grid.colors { grid-template-columns: repeat(4, 1fr); margin-top: 9px; }

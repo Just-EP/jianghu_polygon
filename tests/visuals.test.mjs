@@ -23,6 +23,8 @@ const { createArrowGeometry, createShurikenGeometry, createBoss, createMinionRig
 const { modelYaw, poseEnemy, strideAt } = await vite.ssrLoadModule("/src/core/enemyMotion.ts");
 const { CollisionWorld } = await vite.ssrLoadModule("/src/core/collision.ts");
 const { EnemyManager, ProjectileSystem } = await vite.ssrLoadModule("/src/core/combat.ts");
+const { buildCreek, villageHeight } = await vite.ssrLoadModule("/src/core/village.ts");
+const { SceneManager } = await vite.ssrLoadModule("/src/core/scene.ts");
 const { altarHeight } = await vite.ssrLoadModule("/src/core/ProceduralProps.ts");
 const { WuxiaCharacterBuilder } = await vite.ssrLoadModule("/src/core/WuxiaCharacterBuilder.ts");
 
@@ -612,13 +614,17 @@ test("震屏不改变准星射线，首领离开视野距离后恢复玩家缩�
     camera, orbit: new OrbitCamera(), ndc: new Vector2(0.28, 0.1),
     player: { pos: new Vector3() }, scenes: { sight: new CameraSight(), groundAt: () => 0, playRadius: 38 },
     enemies: { boss: { pos: new Vector3(2, 0, 2) } }, groundHit: new Vector3(),
-    raycaster: new Raycaster(), steadyEye: new Vector3(), shake: 1,
+    raycaster: new Raycaster(), steadyEye: new Vector3(), shake: 1, shakeScale: 1,
   });
   game.updateAim(0, true);
   const eye = camera.position.clone(), aim = game.aimPoint.clone();
-  game.composer = { render() { camera.updateMatrixWorld(); } };
+  let frame;
+  game.composer = { render() { frame = camera.position.clone(); camera.updateMatrixWorld(); } };
   game.render();
-  assert.ok(camera.position.equals(eye));
+  assert.ok(!frame.equals(eye) && camera.position.equals(eye));
+  game.shakeScale = 0;
+  game.render();
+  assert.ok(frame.equals(eye));
   game.updateAim();
   assert.ok(game.aimPoint.distanceTo(aim) < 1e-7);
   game.enemies.boss.pos.z = 20;
@@ -868,15 +874,99 @@ test("拾取高战力兵器只入行囊，不抢手持、不挤掉第 1 件物�
   const loot = new LootSystem(game);
   const item = makeItem("spear", 3, 1);
   item.power = 9999;
-  game.audio.pickup = game.ui.banner = game.ui.toast = () => {};
+  game.scenes.groundAt = () => 1;
+  const feedback = [];
+  game.audio.pickup = rarity => feedback.push(rarity);
+  game.ui.banner = text => feedback.push(text);
+  game.effects.spark = game.effects.ring = () => assert.fail("拾取不应触发战斗粒子");
   loot.spawn(p.pos, item);
   loot.update(1 / 60);
+  assert.equal(loot.nearest.pos.y, 1);
   loot.takeNearest();
   loot.takeNearest();
   const after = gameStore.getState();
   assert.deepEqual(after.slots, before.slots);
   assert.equal(p.activeSlot, before.active);
   assert.deepEqual(after.inventory, [...inventory, item]);
+  const state = rpgStore.getState();
+  t.after(() => rpgStore.setState(state));
+  for (const kind of ["stone", "coin"]) {
+    loot.spawnMaterial(kind, p.pos, 3);
+    loot.update(1 / 60);
+    loot.takeNearest();
+  }
+  assert.deepEqual(feedback, [3, 3, "极品 现 世", 1, 0]);
+  assert.equal(game.shake, 0);
+  assert.equal(rpgStore.getState().stones, state.stones + 3);
+  assert.equal(rpgStore.getState().copper, state.copper + 3);
+});
+
+test("挥空和普通命中不溅火花，铜人、正面格挡和破韧有不同力度", t => {
+  const { game, foes, key, tick } = arena(t);
+  const sparks = [];
+  game.effects.spark = (_, count) => sparks.push(count);
+  key("j");
+  for (let i = 0; i < 32; i++) tick();
+  const monk = foes.spawn("monk", new Vector3(0, 0, -2));
+  foes.damage(monk, 1);
+  Object.assign(monk, { state: "windup", yaw: Math.PI });
+  foes.damage(monk, 1);
+  const bronze = foes.spawn("bronze", new Vector3(3, 0, 0));
+  foes.damage(bronze, 1, { spark: false });
+  assert.deepEqual(sparks, []);
+  foes.damage(bronze, 1);
+  monk.yaw = 0;
+  foes.damage(monk, 1);
+  assert.deepEqual(sparks, [4, 8]);
+  const state = rpgStore.getState();
+  t.after(() => rpgStore.setState(state));
+  game.onEnemyKilled = () => {};
+  const bandit = foes.spawn("bandit", new Vector3(2, 0, 0));
+  foes.damage(bandit, bandit.hp);
+  assert.equal(bandit.state, "dead");
+  assert.deepEqual(sparks, [4, 8]);
+  const elite = foes.spawn("elite", new Vector3(-2, 0, 0));
+  foes.damage(elite, 1, { poise: 200 });
+  assert.equal(sparks.at(-1), 22);
+});
+
+test("青溪村石桥的可走高度贴合石板，两侧有栏，桥外仍可涉水", t => {
+  const root = new Group(), col = new CollisionWorld();
+  globalThis.document = { createElement: () => ({ getContext: () => ({ fillRect() {}, strokeRect() {}, fillText() {} }) }) };
+  t.after(() => { delete globalThis.document; });
+  buildCreek(root, col);
+  root.updateMatrixWorld();
+  const ray = new Raycaster(new Vector3(), new Vector3(0, -1, 0));
+  for (let z = -11.29; z < -3.9; z += 0.11) {
+    assert.ok(col.isFree(0, z, 0.42));
+    ray.ray.origin.set(0, 5, z);
+    const [top] = ray.intersectObjects(root.children);
+    assert.ok(Math.abs(top.point.y - villageHeight(0, z)) < 0.01);
+  }
+  assert.ok(!col.isFree(-2, -7.6, 0.42) && !col.isFree(2, -7.6, 0.42));
+  assert.ok(villageHeight(3, -7.6) < 0);
+});
+
+test("切图时只推进当前地图的行人、NPC 和传送圈", () => {
+  const updates = [];
+  const npc = { updateSecondary: () => updates.push("村长") };
+  const ring = () => ({ group: { parent: { visible: false } }, runes: { rotation: { z: 0 } },
+    ring: { scale: { setScalar() {} }, material: {} } });
+  const village = ring(), wild = ring();
+  const s = Object.assign(Object.create(SceneManager.prototype), {
+    elapsed: { village: 0, capital: 0, wilderness: 0 }, windUniforms: { uTime: {} },
+    villageNpcs: [npc], lanterns: [], smoke: [], creek() {}, portals: [village, wild],
+    capitalFx: { npcs: [], update: () => updates.push("市集") },
+  });
+  for (const current of ["village", "capital", "wilderness", "village"]) {
+    s.current = current;
+    village.group.parent.visible = current === "village";
+    wild.group.parent.visible = current === "wilderness";
+    s.update(1);
+  }
+  assert.deepEqual(updates, ["村长", "市集", "村长"]);
+  assert.equal(village.runes.rotation.z, 1.8);
+  assert.equal(wild.runes.rotation.z, 0.9);
 });
 
 test("完美闪避只奖励一次实际交锋，F 消耗追击，重复判定不续时", t => {

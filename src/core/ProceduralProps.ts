@@ -932,6 +932,30 @@ export function createWoodPlaqueTexture(text: string, w = 512, h = 192): THREE.C
   return tex;
 }
 
+/** 双面直书布幌，反向走也能读。 */
+export function createShopFlag(text: string, color: string) {
+  const c = document.createElement("canvas");
+  c.width = 192;
+  c.height = 384;
+  const ctx = c.getContext("2d")!;
+  ctx.fillStyle = color;
+  ctx.fillRect(0, 0, 192, 384);
+  ctx.strokeStyle = ctx.fillStyle = "#ffe4a0";
+  ctx.lineWidth = 5;
+  ctx.strokeRect(11, 14, 170, 356);
+  ctx.font = "bold 122px KaiTi, STKaiti, serif";
+  ctx.textAlign = "center";
+  ctx.textBaseline = "middle";
+  [...text].forEach((char, i) => ctx.fillText(char, 96, 192 + (i - (text.length - 1) / 2) * 140));
+  const map = new THREE.CanvasTexture(c);
+  map.colorSpace = THREE.SRGBColorSpace;
+  const front = new THREE.Mesh(new THREE.PlaneGeometry(1, 2), new THREE.MeshBasicMaterial({ map }));
+  const back = front.clone();
+  back.rotation.y = Math.PI;
+  front.add(back);
+  return front;
+}
+
 /* =====================================================================
  *  地表遮罩：青石板 / 黄土小径 / 草地（颜色与植被密度共用同一函数）
  * ===================================================================== */
@@ -941,9 +965,13 @@ type Seg = readonly [number, number, number, number];
 
 /** 村庄土径：广场 → 铁匠铺 / 凉亭 / 民居 */
 const VILLAGE_PATHS: Seg[] = [
-  [0, -5, 10, -6],
-  [0.5, -5, -8.5, -7.5],
-  [0, 8, 14, 10],
+  [0, -14, 16, -14],
+  [0, -12.3, -9, -12.3],
+  [-9, -12.3, -9, -7.5],
+  [-9, -7.5, -18, -7.5],
+  [-16, 12, 16, 12],
+  [-16, 15, 16, 15],
+  [3, 18, 16, 18],
 ];
 /** 峡谷沙径：入口 → 祭坛 */
 const CANYON_PATHS: Seg[] = [

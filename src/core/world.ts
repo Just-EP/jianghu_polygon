@@ -78,13 +78,23 @@ export class Environment {
     this.scene.add(sky);
   }
 
+  private readonly sun = new THREE.DirectionalLight(0xffebc8, 2.35);
+
+  get shadowSize() { return this.sun.shadow.mapSize.x; }
+
+  setShadowSize(size: 1024 | 2048) {
+    const shadow = this.sun.shadow;
+    shadow.mapSize.set(size, size);
+    shadow.map?.setSize(size, size);
+  }
+
   private buildLights() {
     this.scene.add(new THREE.HemisphereLight(0xc7e6ff, 0x849187, 1.28));
 
-    const sun = new THREE.DirectionalLight(0xffebc8, 2.35);
+    const sun = this.sun;
     sun.position.set(60, 88, 46);
     sun.castShadow = true;
-    sun.shadow.mapSize.set(2048, 2048);
+    this.setShadowSize(2048);
     sun.shadow.camera.left = -96;
     sun.shadow.camera.right = 96;
     sun.shadow.camera.top = 96;

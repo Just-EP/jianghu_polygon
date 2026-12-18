@@ -198,7 +198,6 @@ export function basicAttack(game: Game): boolean {
         const range = def.range * rangeOf(game);
         hitSector(game, range, (150 * Math.PI) / 180, 1.05, { knock: 9, shake: 0.24, color: 0xd6e6ff, hitstop: 0.05, poise: 18 });
         game.effects.sweep(p.pos, p.facing, range, (150 * Math.PI) / 180, 0x39bfff, 0.32, 0.18);
-        game.effects.spark(p.pos.clone().addScaledVector(p.dir, range * 0.7).setY(p.pos.y + 1), 10, 0xfff0cc, 5);
         game.audio.slash(1.3, 0.8);
       });
       break;
@@ -275,10 +274,7 @@ export function basicAttack(game: Game): boolean {
           knockup: rise ? 9.6 : undefined,
           poise: rise ? 26 : 10,
         });
-        if (rise) {
-          game.effects.ring(p.pos, 0.4, len * 0.72, 0xffe6b0, 0.4);
-          game.effects.spark(p.pos.clone().addScaledVector(p.dir, len * 0.6).setY(1.2), 14, 0xffe6b0, 6, 0.9);
-        }
+        if (rise) game.effects.ring(p.pos, 0.4, len * 0.72, 0xffe6b0, 0.4);
         game.effects.sweep(p.pos, p.facing, len, rise ? 0.4 : 0.26, 0xffe0b0, rise ? 0.32 : 0.2);
         game.audio.slash(1.0, rise ? 1.9 : 1.55);
       });

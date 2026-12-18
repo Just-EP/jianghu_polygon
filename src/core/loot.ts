@@ -2,7 +2,7 @@ import * as THREE from "three";
 import type { Game } from "./game";
 import { RARITY, type Rarity } from "./palette";
 import { createPillarGeometry, createWeapon } from "./meshFactory";
-import { clamp, rand, terrainHeight } from "./mathx";
+import { clamp, rand } from "./mathx";
 import type { WeaponItem } from "./items";
 import { addCopper, addMaterial } from "./rpg";
 
@@ -146,7 +146,7 @@ export class LootSystem {
     let slot = 0;
     while (this.drops.some((d) => d.slot === slot)) slot++;
     const pos = p.clone();
-    pos.y = terrainHeight(pos.x, pos.z);
+    pos.y = this.game.scenes.groundAt(pos.x, pos.z);
     const built = kind === "weapon" && opts.item
       ? this.makeWeaponModel(opts.item, pos)
       : this.makePickupModel(kind, pos);
@@ -272,8 +272,5 @@ export class LootSystem {
     }
 
     this.game.autosave();
-    const col = d.kind === "weapon" ? RARITY[d.item!.rarity].color : d.kind === "stone" ? 0x8fc0d8 : 0xe8c07d;
-    this.game.effects.spark(d.pos.clone().setY(0.8), 16, col, 5, 1.1);
-    this.game.effects.ring(d.pos, 0.3, 2.2, col, 0.5);
   }
 }

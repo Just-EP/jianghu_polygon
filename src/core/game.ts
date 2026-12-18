@@ -111,6 +111,7 @@ export class Game {
   time = 0;
   hitstop = 0;
   shake = 0;
+  shakeScale = 1;
   private _paused = true;
   get paused() { return this._paused; }
   set paused(value: boolean) {
@@ -202,8 +203,13 @@ export class Game {
     this.composer.addPass(fxaa);
 
     this.env = new Environment(this.scene);
+    try {
+      const prefs = JSON.parse(localStorage.getItem("jianghu.display") ?? "{}");
+      if (prefs.lowShadow === true) this.env.setShadowSize(1024);
+      if (prefs.shake === 0 || prefs.shake === 0.5) this.shakeScale = prefs.shake;
+    } catch { /* 本机存储不可用时沿用默认画质 */ }
     this.scenes = new SceneManager(this.scene);
-    this.effects = new Effects(this.scene);
+    this.effects = new Effects(this.scene, (x, z) => this.scenes.groundAt(x, z));
     this.trail = this.effects.trail(0xdfefff, 0.2);
     this.setupStore();
     this.enemies = new EnemyManager(this);
@@ -282,8 +288,8 @@ export class Game {
     // Option 组合键会改变 e.key（如 W → ∑），松键仍须解除同一个移动键。
     const key = (e: KeyboardEvent) => /^Key[WASD]$/.test(e.code) ? e.code[3].toLowerCase() : e.key.toLowerCase();
     window.addEventListener("keydown", (e) => {
-      // 输入法组合中 / 焦点在输入框：一律放行，交给浏览器处理
-      if (e.isComposing || isTypeField(e.target)) return;
+      // 下拉选择器保留键盘操作，Esc 仍可退出系统菜单。
+      if (e.isComposing || (isTypeField(e.target) && !(e.key === "Escape" && this.panels.isMenuOpen()))) return;
       const k = key(e);
       if (!this.started) {
         if (!e.repeat && e.target === document.body && (k === "enter" || k === " ")) {
@@ -619,6 +625,14 @@ export class Game {
     this.refreshResonance();
     this.clock.getDelta();
     this.panels.syncHud();
+  }
+
+  setDisplay(lowShadow: boolean, shake: number) {
+    this.env.setShadowSize(lowShadow ? 1024 : 2048);
+    this.shakeScale = shake;
+    try {
+      localStorage.setItem("jianghu.display", JSON.stringify({ lowShadow, shake }));
+    } catch { this.toast("设置已生效，本机无法保存"); }
   }
 
   setCamera(preset: CameraPreset) {
@@ -992,11 +1006,7 @@ export class Game {
     addToInventory(item);
     this.audio.pickup(item.rarity);
     this.toast(`${r.name} · ${item.name} 已入行囊 · 按 B 装备`);
-    if (item.rarity >= 3) {
-      this.ui.banner(`${r.name} 现 世`, 1.8);
-      this.screenShake(0.5);
-      this.effects.ring(this.player.pos, 0.6, 4, r.color, 0.8);
-    }
+    if (item.rarity >= 3) this.ui.banner(`${r.name} 现 世`, 1.8);
   }
 
   /** 双场景版本不启用 Boss */
@@ -1432,12 +1442,12 @@ export class Game {
   }
 
   private render() {
-    if (this.shake <= 0 || this.paused) {
+    if (this.shake <= 0 || this.shakeScale === 0 || this.paused) {
       this.composer.render();
       return;
     }
     // 震屏只平移渲染机位，不参与瞄准、移动和导览。
-    const sh = this.shake ** 2 * 0.55 * Math.min(1, this.orbit.zoom);
+    const sh = this.shake ** 2 * this.shakeScale * 0.55 * Math.min(1, this.orbit.zoom);
     this.steadyEye.copy(this.camera.position);
     this.camera.position.x += rand(-sh, sh);
     this.camera.position.y += rand(-sh, sh) * 0.6;

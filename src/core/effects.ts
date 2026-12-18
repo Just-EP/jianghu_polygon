@@ -221,7 +221,7 @@ export class Effects {
   private dummy = new THREE.Object3D();
   private direction = new THREE.Vector3();
 
-  constructor(private scene: THREE.Scene) {
+  constructor(private scene: THREE.Scene, private groundAt = terrainHeight) {
     const geo = new THREE.OctahedronGeometry(0.09);
     const mat = new THREE.MeshBasicMaterial({
       transparent: true, blending: THREE.AdditiveBlending, depthWrite: false,
@@ -348,7 +348,7 @@ export class Effects {
       if (p.life <= 0) { this.particles.splice(i, 1); continue; }
       p.vel.y -= p.gravity * dt;
       p.pos.addScaledVector(p.vel, dt);
-      const gy = terrainHeight(p.pos.x, p.pos.z);
+      const gy = this.groundAt(p.pos.x, p.pos.z);
       if (p.pos.y < gy + 0.04) {
         p.pos.y = gy + 0.04;
         p.vel.y *= -0.35;

@@ -1,11 +1,11 @@
 import * as THREE from "three";
 import { markSight } from "./cameraSight";
 import type { CollisionWorld } from "./collision";
-import { createNpc, gableRoof } from "./ProceduralProps";
+import { createNpc, createShopFlag, gableRoof } from "./ProceduralProps";
 import { GeoBuilder, LP, LPVertex } from "./meshFactory";
-import type { HeroRig } from "./WuxiaCharacterBuilder";
+import { WuxiaCharacterBuilder, type HeroRig } from "./WuxiaCharacterBuilder";
 import type { SceneId } from "./rpg";
-import { rand, TAU } from "./mathx";
+import { angleLerp, rand, TAU } from "./mathx";
 
 export interface LiteInteractable {
   id: string;
@@ -202,6 +202,131 @@ function stoneLantern(g: G, x: number, z: number, warm = true) {
   cap.rotation.y = Math.PI / 4;
   cap.castShadow = true;
   g.add(cap);
+}
+
+export function plazaHeight(x: number, z: number) {
+  const r = Math.hypot(x, z);
+  return r < 14.6 ? 0.3 : r < 15.3 ? 0.16 : 0;
+}
+
+/** 朱雀街。摊位朝主路，两侧各留出一条不参与碰撞的行人路线。 */
+function buildMarket(root: G, col: CollisionWorld, npcs: HeroRig[]) {
+  const wood = 0x71452f, gold = 0xe5b96b;
+  for (const [side, z, shop, cloth] of [
+    [-1, 64, "绸缎", 0x2f706e], [1, 59, "鲜果", 0xb14b32],
+    [-1, 44, "鲜果", 0xb14b32], [1, 45, "茶", 0x26706a],
+    [-1, 34, "酒", 0x475b83], [1, 31, "绸缎", 0xaf5635],
+    [-1, 21, "绸缎", 0x2f706e], [1, 21, "酒", 0x99383a],
+  ] as const) {
+    const g = new THREE.Group();
+    g.position.set(side * 6.35, 0.07, z);
+    g.rotation.y = -side * Math.PI / 2;
+    root.add(g);
+    col.addBox(g.position.x, z, 1.28, 2.36);
+    const b = new GeoBuilder();
+    for (const x of [-2.14, 2.14]) {
+      for (const d of [-1.1, 1.1]) b.add(new THREE.CylinderGeometry(0.07, 0.1, 3, 6), wood, [x, 1.45, d]);
+      b.add(new THREE.BoxGeometry(0.15, 0.15, 3.4), wood, [x, 2.81, 0], [0.18, 0, 0]);
+    }
+    // 挑檐、镶边和分片帘头
+    b.add(new THREE.BoxGeometry(4.94, 0.1, 3.56), cloth, [0, 2.95, 0], [0.18, 0, 0]);
+    for (let i = -4; i <= 4; i++) {
+      b.add(new THREE.BoxGeometry(0.534, 0.33, 0.065), cloth, [i * 0.55, 2.48, 1.72]);
+      b.add(new THREE.BoxGeometry(0.534, 0.05, 0.07), gold, [i * 0.55, 2.38, 1.72]);
+    }
+    for (const d of [-1, 1]) b.add(new THREE.BoxGeometry(0.11, 0.11, 3.57), gold, [2.4 * d, 2.98, 0], [0.18, 0, 0]);
+    const pole = side * 2.14;
+    b.add(new THREE.CylinderGeometry(0.055, 0.07, 2.1, 6), wood, [pole, 3.36, 1.1]);
+    b.add(new THREE.BoxGeometry(0.09, 0.1, 2.08), wood, [pole, 4.26, 1.91]);
+    const sign = createShopFlag(shop, shop === "茶" || shop === "绸缎" ? "#1e5954" : "#902f27");
+    sign.rotation.y = -g.rotation.y;
+    sign.position.set(pole, 3.22, 2.32);
+    g.add(sign);
+    redLantern(g, -pole, 2.07, 1.31, 0.76);
+    if (shop === "茶") {
+      b.add(new THREE.CylinderGeometry(0.82, 0.8, 0.11, 12), 0x986238, [0, 0.8, 0.35]);
+      b.add(new THREE.CylinderGeometry(0.13, 0.35, 0.8, 8), wood, [0, 0.4, 0.35]);
+      b.add(new THREE.SphereGeometry(0.17, 8, 5), 0x487370, [0, 1, 0.36]);
+      for (const d of [-1, 1]) {
+        b.add(new THREE.CylinderGeometry(0.12, 0.07, 0.13, 8), 0xfff1cb, [d * 0.53, 0.92, 0.48]);
+        b.add(new THREE.CylinderGeometry(0.34, 0.25, 0.41, 8), wood, [d * 1.18, 0.2, 0.35]);
+        const tea = new WuxiaCharacterBuilder(d > 0 ? "hermit" : "brocade", { npc: true, hat: d > 0 ? "guan" : "none" }).build();
+        tea.root.position.set(d * 1.18, -0.39, 0.35);
+        tea.root.rotation.y = -d * Math.PI / 2;
+        tea.thighL.rotation.x = tea.thighR.rotation.x = -1.55;
+        tea.shinL.rotation.x = tea.shinR.rotation.x = 1.55;
+        tea.armR.rotation.x = -0.5;
+        tea.forearmR.rotation.x = -1.1;
+        g.add(tea.root);
+        npcs.push(tea);
+      }
+    } else {
+      // 摊主与柜台合批，只有行人和茶客使用骨骼。
+      const coat = shop === "鲜果" ? 0x4e877d : 0x996348;
+      b.add(new THREE.CylinderGeometry(0.21, 0.36, 1.38, 8), coat, [0, 0.73, -0.78]);
+      b.add(new THREE.CylinderGeometry(0.27, 0.28, 0.13, 8), 0x573b32, [0, 0.95, -0.78]);
+      b.add(new THREE.DodecahedronGeometry(0.23), 0xe4ba89, [0, 1.62, -0.74]);
+      b.add(new THREE.CylinderGeometry(0.16, 0.25, 0.25, 8), 0x2f3539, [0, 1.85, -0.78]);
+      b.add(new THREE.CylinderGeometry(0.26, 0.26, 0.055, 8), gold, [0, 1.75, -0.78]);
+      for (const d of [-1, 1]) {
+        b.add(new THREE.BoxGeometry(0.06, 0.024, 0.035), 0x32261d, [d * 0.073, 1.63, -0.54]);
+        b.add(new THREE.CylinderGeometry(0.11, 0.15, 0.63, 6), coat, [d * 0.29, 1.2, -0.55], [-0.88, 0, 0]);
+        b.add(new THREE.IcosahedronGeometry(0.098), 0xe4ba89, [d * 0.29, 1.03, -0.28]);
+      }
+      b.add(new THREE.BoxGeometry(4.3, 0.86, 1.46), wood, [0, 0.43, 0.38]);
+      b.add(new THREE.BoxGeometry(4.48, 0.12, 1.65), 0xa77849, [0, 0.9, 0.38]);
+      for (let i = -1; i <= 1; i++) {
+        const x = i * 1.36;
+        if (shop === "鲜果") {
+          b.add(new THREE.CylinderGeometry(0.63, 0.48, 0.3, 10), 0xc28b4d, [x, 1.1, 0.56]);
+          for (let j = 0; j < 12; j++) {
+            const r = j < 8 ? 0.4 : 0.18;
+            b.add(new THREE.IcosahedronGeometry(0.16), [0xdb392b, 0xf7ad2f, 0x9abb40][i + 1],
+              [x + Math.sin(j * 0.79) * r, 1.65 - r, 0.56 + Math.cos(j * 0.79) * r]);
+          }
+        } else if (shop === "绸缎") {
+          for (let j = 0; j < 3; j++) b.add(new THREE.CylinderGeometry(0.16, 0.16, 1.36, 8),
+            [0xe8b650, 0x4899a0, 0xb74248][i + 1], [x + (j - 1) * 0.34, 1.13, 0.46], [Math.PI / 2, 0, 0]);
+        } else {
+          b.add(new THREE.SphereGeometry(0.38, 8, 6), 0x4d3630, [x, 1.32, 0.52], [0, 0, 0], [1, 1.28, 1]);
+          b.add(new THREE.CylinderGeometry(0.19, 0.24, 0.14, 8), 0xc23b2c, [x, 1.77, 0.52]);
+        }
+      }
+    }
+    const stall = new THREE.Mesh(b.build(), LPVertex());
+    stall.castShadow = stall.receiveShadow = true;
+    g.add(stall);
+    markSight(g);
+  }
+
+  function walker(points: [number, number][], offset: number, hat: "guan" | "douli") {
+    const rig = new WuxiaCharacterBuilder(hat === "guan" ? "brocade" : "hermit", { npc: true, hat }).build();
+    rig.root.name = "行人";
+    root.add(rig.root);
+    const route = new THREE.CatmullRomCurve3(points.map(([x, z]) => new THREE.Vector3(x, 0, z)));
+    const duration = route.getLength() / 1.85, leg = duration + 2.6;
+    const v = new THREE.Vector3();
+    return (dt: number, time: number) => {
+      const t = (time + offset) % (leg * 2), back = t >= leg;
+      const walk = Math.min(t % leg, duration), u = walk / duration;
+      const at = back ? 1 - u : u;
+      const { position, rotation } = rig.root;
+      route.getPointAt(at, position);
+      position.y = plazaHeight(position.x, position.z) || 0.075;
+      if (walk === duration) v.set(Math.sign(position.x), 0, 0);
+      else route.getTangentAt(at, v).multiplyScalar(back ? -1 : 1);
+      rotation.y = angleLerp(rotation.y, Math.atan2(v.x, v.z), 1 - Math.exp(-dt * 10));
+      const swing = walk === duration ? 0 : Math.sin(walk * 7.8) * 0.43;
+      rig.thighL.rotation.x = rig.armR.rotation.x = swing;
+      rig.thighR.rotation.x = rig.armL.rotation.x = -swing;
+      rig.shinL.rotation.x = Math.max(0, swing);
+      rig.shinR.rotation.x = Math.max(0, -swing);
+      rig.updateSecondary(dt, v.multiplyScalar(walk === duration ? 0 : 1.85), walk < duration, rotation.y);
+    };
+  }
+  const street = walker([[-4.3, 44], [-2.6, 47], [-2.4, 61], [-4.3, 64]], 0, "guan");
+  const square = walker([[4.3, 31], [2.7, 28], [2.3, 12], [4.9, 3], [4, -3], [0, -5], [-4, -3], [-5, 2]], 14, "douli");
+  return (dt: number, t: number) => { street(dt, t); square(dt, t); };
 }
 
 /* =====================================================================
@@ -1143,9 +1268,9 @@ export function buildCapitalCity(root: G, col: CollisionWorld): CapitalOut {
   }
 
   /* ---------- 15. 动画 ---------- */
-  let t0 = 0;
-  out.update = (dt: number) => {
-    t0 += dt;
+  const market = buildMarket(g, col, out.npcs);
+  out.update = (dt, t0) => {
+    market(dt, t0);
     for (let i = 0; i < smoke.length; i++) {
       const s = smoke[i];
       const k = (t0 * 0.2 + i * 0.25) % 1;
