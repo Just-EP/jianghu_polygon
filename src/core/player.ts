@@ -12,7 +12,7 @@ import { buffBonus } from "./buff";
 import { WEAPONS, type WeaponId } from "./palette";
 import { angleLerp, clamp, damp, lerp, smoothstep, TAU } from "./mathx";
 
-type AnimKind = "none" | "slash" | "swipe" | "thrust" | "shoot" | "slam" | "cast";
+type AnimKind = "none" | "slash" | "swipe" | "thrust" | "shoot" | "slam" | "cast" | "parry" | "finish";
 
 const GRIP: Record<WeaponId, { rot: [number, number, number]; pos: [number, number, number]; scale?: number }> = {
   greatsword: { rot: [1.62, 0, 0.12], pos: [0, -0.02, 0] },
@@ -71,6 +71,9 @@ export class Player {
   dead = false;
   invuln = 0;
   private hitProtection = 0;
+  private perfectT = 0;
+  private parryCd = 0;
+  counterT = 0;
   hurtT = 99;
 
   // 轻功
@@ -262,6 +265,7 @@ export class Player {
    */
   tryDash(dir: THREE.Vector3, power = 1) {
     if (!spendSkill(this.game, power > 1 ? "shadow" : "dash")) return false;
+    const vulnerable = !this.invuln && !this.hitProtection;
     this.dashing = power > 1 ? 0.32 : 0.17;
     this.dashSpeed = power > 1 ? 24 : 30;
     this.dashCd = power > 1 ? 3.2 : 1.05;
@@ -269,6 +273,7 @@ export class Player {
     this.dashDir.copy(dir.lengthSq() > 0.01 ? dir.clone().normalize() : this.dir);
     this.afterT = 0;
     this.interruptAttack();
+    if (vulnerable) this.perfectT = 0.14;
     this.game.audio.dash();
     this.game.effects.ring(this.pos, 0.4, power > 1 ? 2.8 : 1.9, power > 1 ? 0x9ad0ff : 0xdfe8e4, 0.45);
     if (power > 1) {
@@ -280,9 +285,41 @@ export class Player {
     return true;
   }
 
+  get parryWait() {
+    return Math.max(this.parryCd, this.invuln, this.hitProtection);
+  }
+
+  tryParry() {
+    if (!spendSkill(this.game, "parry")) return;
+    this.interruptAttack();
+    this.parryCd = 0.9;
+    this.facing = this.game.aimAngle;
+    this.startAnim("parry", 0.32, 1, 0.09);
+    this.game.effects.sweep(this.pos, this.facing, 1.4, Math.PI, 0xffdf94, 0.2);
+    this.game.audio.slash(0.35, 1.6);
+  }
+
+  deflect(from: THREE.Vector3) {
+    if (this.anim !== "parry" || this.animT <= 0.12 || this.dead || this.hitProtection || this.invuln) return false;
+    const dir = this.dir;
+    if ((from.x - this.pos.x) * dir.x + (from.z - this.pos.z) * dir.z < 0) return false;
+    this.animT = 0.12;
+    this.game.effects.spark(this.pos.clone().add(dir).setY(this.pos.y + 1.3), 24, 0xffd166, 8);
+    this.openCounter("弹反");
+    return true;
+  }
+
+  private openCounter(label: string) {
+    this.counterT = 1.5;
+    this.game.showDamage(this.pos.clone().setY(this.pos.y + 2.2), label, "crit");
+    this.game.audio.metal();
+    this.game.addHitstop(0.1);
+  }
+
   /** 只作废还依赖本次动作的回调，离手的弹道和已落地的法阵独立运行。 */
   interruptAttack() {
     this.meleeEpoch++;
+    this.counterT = this.perfectT = 0;
     this.guard = this.animT = this.jumpY = this.drawT = 0;
     this.leap = null;
     this.anim = "none";
@@ -295,6 +332,7 @@ export class Player {
   }
 
   startAnim(kind: AnimKind, dur: number, side = 1, impact = dur * 0.35) {
+    this.perfectT = 0;
     if (kind === "slash") this.game.trail.clear();
     this.anim = kind;
     this.animDur = dur;
@@ -324,7 +362,15 @@ export class Player {
   }
 
   takeDamage(amount: number, from?: THREE.Vector3) {
-    if (this.dead || this.invuln > 0 || this.hitProtection > 0) return false;
+    if (this.dead || this.hitProtection > 0) return false;
+    if (this.invuln > 0) {
+      if (this.perfectT > 0) {
+        this.perfectT = 0;
+        this.game.effects.afterimage(this.pos, this.facing, 0x88ebff, 0.6);
+        this.openCounter("完美闪避");
+      }
+      return false;
+    }
     const def = this.stats.defense;
     const dmg = Math.max(1, Math.round(amount * (20 / (20 + def))));
     this.hp -= dmg;
@@ -418,6 +464,9 @@ export class Player {
     }
 
     this.dashCd = Math.max(0, this.dashCd - dt);
+    this.perfectT = Math.max(0, this.perfectT - dt);
+    this.parryCd = Math.max(0, this.parryCd - dt);
+    this.counterT = Math.max(0, this.counterT - dt);
     this.boostT = Math.max(0, this.boostT - dt);
     this.invuln = Math.max(0, this.invuln - dt);
     this.hitProtection = Math.max(0, this.hitProtection - dt);
@@ -446,7 +495,7 @@ export class Player {
     // 朝向：鼠标指向（施法/攻击时立即对齐）
     if (this.dashing <= 0) {
       const rate = this.anim !== "none" ? 18 : 13;
-      this.facing = angleLerp(this.facing, aimAngle, Math.min(1, rate * dt));
+      if (this.anim !== "finish") this.facing = angleLerp(this.facing, aimAngle, Math.min(1, rate * dt));
     } else {
       this.facing = Math.atan2(this.dashDir.x, this.dashDir.z);
     }
@@ -680,9 +729,21 @@ export class Player {
           drop += weight * (0.09 + 0.11 * push);
           break;
         }
+        case "parry":
+          yaw = blend(yaw, -0.46);
+          armRx = blend(armRx, -1.24);
+          armRy = blend(armRy, -0.68);
+          elbowR = blend(elbowR, -0.64);
+          armLx = blend(armLx, -0.96);
+          elbowL = blend(elbowL, -1.05);
+          pitch = blend(pitch, -0.85);
+          stance += weight * 0.26;
+          drop += weight * 0.16;
+          break;
+        case "finish":
         case "slam": {
           // 上挑由下至上；跳斩在落地帧才压低重心。
-          const rise = id === "spear";
+          const rise = pose === "slam" && id === "spear";
           const down = rise ? 1 - drive : smoothstep(0.75, 0.95, t);
           lean = blend(lean, -0.22 + 0.84 * down);
           yaw = blend(yaw, 0.22 - 0.36 * down);

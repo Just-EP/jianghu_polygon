@@ -705,11 +705,7 @@ export class EnemyManager {
     e.aggroT = AGGRO_HOLD;
 
     // ---- 韧性：未破防时免疫硬控 ----
-    if (e.maxPoise > 0 && e.poiseBreakT <= 0) {
-      e.poise -= (opts.poise ?? (crit ? 14 : 5)) * poiseDmgMul(s) * (1 + ps.poiseBonus);
-      e.poiseRegenT = 4;
-      if (e.poise <= 0) this.breakPoise(e);
-    }
+    this.reducePoise(e, opts.poise ?? (crit ? 14 : 5));
     const guarded = e.maxPoise > 0 && e.poise > 0 && e.poiseBreakT <= 0;
     e.status.guarded = guarded;
 
@@ -781,8 +777,26 @@ export class EnemyManager {
     else if (e.boss) this.game.onBossHp(e.hp / e.maxHp);
   }
 
-  /** 韧性归零：3 秒破防眩晕 + 光环 */
-  private breakPoise(e: Enemy) {
+  /** 只有接触型近战可以弹反。返回 true 时冲锋也在这里停下。 */
+  private melee(e: Enemy, damage = e.dmg) {
+    if (!this.game.player.deflect(e.pos)) {
+      return this.game.hurtPlayer(damage, e.pos, e.elite ? { stun: 0.45, knock: 8 } : undefined);
+    }
+    if (e.maxPoise) this.reducePoise(e, 45);
+    else {
+      e.state = "stun";
+      e.stateT = 0.75;
+      e.status.apply("STUN", { dur: e.stateT });
+    }
+    return true;
+  }
+
+  private reducePoise(e: Enemy, amount: number) {
+    if (!e.maxPoise || e.poiseBreakT > 0) return;
+    e.poise -= amount * poiseDmgMul(rpgStore.getState()) * (1 + this.game.player.stats.poiseBonus);
+    e.poiseRegenT = 4;
+    if (e.poise > 0) return;
+
     const zen = e.bossVariant === "zen";
     const dur = zen ? 4 : 3;
     e.poise = 0;
@@ -796,7 +810,7 @@ export class EnemyManager {
     const y = e.elite ? 2.2 : 1.6;
     this.game.effects.ring(e.pos, 0.4, 3.4, 0xffd166, 0.7);
     this.game.effects.spark(e.pos.clone().setY(this.game.scenes.groundAt(e.pos.x, e.pos.z) + y), 22, 0xffd166, 8, 0.8, 1.2);
-    this.game.showDamage(e.pos.clone().setY(this.game.scenes.groundAt(e.pos.x, e.pos.z) + y + 0.5), "破 防", "crit");
+    this.game.showDamage(e.pos.clone().setY(this.game.scenes.groundAt(e.pos.x, e.pos.z) + y + 0.5), "破 韧", "crit");
     this.game.audio.metal();
     this.game.screenShake(0.45);
   }
@@ -1014,6 +1028,12 @@ export class EnemyManager {
       e.yaw = Math.atan2(dx, dz);
 
       if (e.state === "windup") {
+        // 挥击前肩头闪金；震地、远程和延迟扑咬不提示立即格挡。
+        if (e.stateT > 0.22 && e.stateT - dt * actMul <= 0.22 &&
+            (e.kind === "bandit" || e.kind === "brigand" || e.kind === "elite" || e.kind === "monk")) {
+          const shoulder = e.pos.clone().setY(this.game.scenes.groundAt(e.pos.x, e.pos.z) + (e.elite ? 2 : 1.45));
+          this.game.effects.spark(shoulder, 9, 0xffd166, 3, 0.8, 1.1);
+        }
         e.stateT -= dt * actMul;
         if (e.kind === "judge" && Math.random() < dt * 9) {
           // 红色地面预警圈
@@ -1038,7 +1058,7 @@ export class EnemyManager {
             e.cd = e.kind === "crossbow" ? rand(1.7, 2.3) : rand(1.45, 2.0);
           } else if (e.kind === "monk") {
             // 执棍横扫：范围大
-            if (dist < e.atkRange + 1.0) this.game.hurtPlayer(e.dmg, e.pos);
+            if (dist < e.atkRange + 1.0) this.melee(e);
             this.game.effects.sweep(e.pos, e.yaw, e.atkRange + 0.6, Math.PI * 0.95, 0xc9a04e, 0.26);
             this.game.audio.slash(0.55, 1.0);
             e.cd = rand(1.0, 1.45);
@@ -1066,7 +1086,7 @@ export class EnemyManager {
           } else {
             // 近战挥击
             if (dist < e.atkRange + 0.9) {
-              this.game.hurtPlayer(e.dmg, e.pos, e.elite ? { stun: 0.45, knock: 8 } : undefined);
+              this.melee(e);
             }
             this.game.effects.sweep(e.pos, e.yaw, e.atkRange + 0.4, Math.PI * 0.7, 0x8f2f37, 0.22);
             this.game.audio.slash(0.5, 0.9);
@@ -1083,7 +1103,7 @@ export class EnemyManager {
         e.stateT -= dt * actMul;
         if (e.kind === "wolf" && e.lungeDir) {
           e.pos.addScaledVector(e.lungeDir, 16 * dt);
-          if (dist < 1.5) this.game.hurtPlayer(e.dmg, e.pos);
+          if (dist < 1.5) this.melee(e);
         }
         if (e.stateT <= 0) e.state = "chase";
         continue;
@@ -1315,7 +1335,7 @@ export class EnemyManager {
           this.game.audio.slash(1.4, 0.7);
           const fx = Math.sin(e.yaw), fz = Math.cos(e.yaw);
           const dot = dist > 0.01 ? ((p.pos.x - e.pos.x) / dist) * fx + ((p.pos.z - e.pos.z) / dist) * fz : 1;
-          if (dist < sweepRadius && dot > Math.cos(sweepAngle / 2)) this.game.hurtPlayer(e.dmg, e.pos);
+          if (dist < sweepRadius && dot > Math.cos(sweepAngle / 2)) this.melee(e);
           e.cd = 1.9;
         } else {
           // 冲锋
@@ -1330,7 +1350,7 @@ export class EnemyManager {
         const start = e.pos.clone();
         e.pos.addScaledVector(e.lungeDir, chargeSpeed * Math.min(dt, e.stateT + dt));
         if (pointToSegmentDist(p.pos, start, e.pos) < chargeRadius &&
-            this.game.hurtPlayer(e.dmg * 1.1, e.pos)) e.lungeDir = undefined;
+            this.melee(e, e.dmg * 1.1)) e.lungeDir = undefined;
       }
       if (e.stateT <= 0) {
         e.lungeDir = undefined;

@@ -12,7 +12,7 @@ const { OrbitCamera, hitGround } = await vite.ssrLoadModule("/src/core/camera.ts
 const { CameraSight, markSight } = await vite.ssrLoadModule("/src/core/cameraSight.ts");
 const { Game, Scheduler } = await vite.ssrLoadModule("/src/core/game.ts");
 const { Effects } = await vite.ssrLoadModule("/src/core/effects.ts");
-const { basicAttack, castUltimate, skillState } = await vite.ssrLoadModule("/src/core/skills.ts");
+const { basicAttack, castUltimate, followUpTarget, skillState } = await vite.ssrLoadModule("/src/core/skills.ts");
 const { rpgStore, newGameState, migrateSave, saveMirror, readMirror, clearMirror, applySave } =
   await vite.ssrLoadModule("/src/core/rpg.ts");
 const { LootSystem } = await vite.ssrLoadModule("/src/core/loot.ts");
@@ -630,11 +630,11 @@ function arena(t) {
   const ctx = swapScene(t);
   const { game, p } = ctx;
   Object.assign(game, {
-    scheduler: new Scheduler(), rage: 0, shake: 0, ultCd: 0,
+    scheduler: new Scheduler(), rage: 0, shake: 0, hitstop: 0, hits: 0, ultCd: 0,
     ui: { flashHurt() {}, spawnFloater() {}, bossHp() {}, banner() {} },
-    stunHalos: { show() {} },
+    stunHalos: { show() {} }, encounters: { interact: () => false }, loot: { takeNearest() {} },
   });
-  Object.assign(game.audio, { dash() {}, hurt() {}, roar() {} });
+  Object.assign(game.audio, { dash() {}, hurt() {}, roar() {}, metal() {}, hit() {} });
   game.scenes.collision = new CollisionWorld();
   game.enemies = new EnemyManager(game, null);
   game.projectiles = new ProjectileSystem(game, createArrowGeometry(), createShurikenGeometry());
@@ -773,6 +773,127 @@ test("拾取高战力兵器只入行囊，不抢手持、不挤掉第 1 件物�
   assert.deepEqual(after.slots, before.slots);
   assert.equal(p.activeSlot, before.active);
   assert.deepEqual(after.inventory, [...inventory, item]);
+});
+
+test("完美闪避只奖励一次实际交锋，F 消耗追击，重复判定不续时", t => {
+  const { game, p, foes, key, tick } = arena(t);
+  const e = foes.spawn("elite", new Vector3(2, 0, 0));
+  const labels = [];
+  game.ui.spawnFloater = (_, text) => labels.push(text);
+  key(" ");
+  assert.equal(p.counterT, 0);
+  Object.assign(e, { state: "windup", stateT: 0.01 });
+  tick();
+  assert.equal(p.counterT, 1.5);
+  tick();
+  game.hurtPlayer(15);
+  assert.ok(p.counterT < 1.5 && p.hp === p.maxHp);
+  assert.deepEqual(labels, ["完美闪避"]);
+  for (let i = 0; i < 12; i++) tick();
+  assert.equal(followUpTarget(game).enemy, e);
+  key("f");
+  key("f");
+  assert.equal(p.counterT, 0);
+  for (let i = 0; i < 12; i++) tick();
+  assert.ok(e.hp < e.maxHp && game.hits === 1);
+  assert.equal(followUpTarget(game), null);
+});
+
+test("晚到的攻击、绝学无敌、受击保护不奖励完美闪避，掠影步也有窗口", t => {
+  const { game, p, tick } = arena(t);
+  p.tryDash(p.dir);
+  tick(0.16);
+  assert.equal(game.hurtPlayer(10), false);
+  assert.equal(p.counterT, 0);
+  tick(1);
+  p.invuln = 0.3;
+  p.tryDash(p.dir);
+  game.hurtPlayer(10);
+  assert.equal(p.counterT, 0);
+  tick(1.1);
+  assert.equal(game.hurtPlayer(10), true);
+  p.tryDash(p.dir);
+  game.hurtPlayer(10);
+  assert.equal(p.counterT, 0);
+  tick(1.1);
+  p.tryDash(p.dir, 2);
+  game.hurtPlayer(10);
+  assert.ok(p.counterT > 0);
+  tick(1.51);
+  assert.equal(p.counterT, 0);
+});
+
+test("Q 正面弹反免伤免控并削韧，背击、震地和错过窗口仍会命中", t => {
+  const { game, p, foes, key, tick } = arena(t);
+  p.qi = 0;
+  const e = foes.spawn("elite", new Vector3(2, 0, 0));
+  const strike = () => {
+    Object.assign(e, { state: "windup", stateT: 0.01 });
+    tick();
+  };
+  key("q");
+  assert.equal(skillState(game, "parry").label, "0.9");
+  strike();
+  assert.deepEqual([p.hp, p.status.canAct, p.status.consumeImpulse(), game.rage], [p.maxHp, true, null, 0]);
+  assert.ok(e.poise > 0 && e.poise < e.maxPoise);
+  assert.equal(followUpTarget(game).execute, false);
+  key("q");
+  strike();
+  assert.ok(p.hp < p.maxHp && p.status.stunned);
+  for (const [kind, x, delay] of [["bandit", -2, 0], ["bronze", 2, 0], ["bandit", 2, 0.21]]) {
+    const a = arena(t);
+    const enemy = a.foes.spawn(kind, new Vector3(x, 0, 0));
+    a.key("q");
+    if (delay) a.tick(delay);
+    Object.assign(enemy, { state: "windup", stateT: 0.01 });
+    a.tick();
+    assert.ok(a.p.hp < a.p.maxHp && !a.p.counterT, kind);
+  }
+});
+
+test("破韧精英优先处决，不能隔墙、打断后不能补刀，击杀只结算一次", t => {
+  const before = rpgStore.getState();
+  t.after(() => rpgStore.setState(before));
+  const { game, p, foes, key, tick } = arena(t);
+  const e = foes.spawn("elite", new Vector3(2.5, 0, 0));
+  const other = foes.spawn("bandit", new Vector3(0, 0, 1.5));
+  let kills = 0;
+  game.onEnemyKilled = victim => { assert.equal(victim, e); kills++; };
+  e.poise = 1;
+  Object.assign(e, { state: "windup", stateT: 0.01 });
+  key("q");
+  tick();
+  assert.ok(e.poiseBreakT > 0);
+  game.scenes.collision.addBox(1.3, 0, 0.1, 1);
+  assert.equal(followUpTarget(game).enemy, other);
+  game.scenes.collision.clear();
+  assert.ok(followUpTarget(game).execute);
+  key("f");
+  key("2");
+  for (let i = 0; i < 15; i++) tick();
+  assert.equal(e.hp, e.maxHp);
+  e.pos.x = 3.5;
+  assert.equal(followUpTarget(game), null);
+  e.pos.x = 2.5;
+  key("f");
+  key("f");
+  for (let i = 0; i < 18; i++) tick();
+  assert.deepEqual([e.hp, e.state, kills, other.hp], [0, "dead", 1, other.maxHp]);
+});
+
+test("弹反能停下首领冲锋；首领、木桩和普通眩晕不能处决", t => {
+  const { game, p, foes, key, tick } = arena(t);
+  const boss = foes.spawnBoss(new Vector3(2, 0, 0));
+  Object.assign(boss, { state: "attack", stateT: 0.25, bossMove: "charge",
+    lungeDir: new Vector3(-1, 0, 0), poise: 1 });
+  key("q");
+  tick();
+  assert.ok(boss.poiseBreakT > 0 && !boss.lungeDir && p.hp === p.maxHp);
+  assert.equal(followUpTarget(game).execute, false);
+  p.counterT = 0;
+  foes.spawnDummy(new Vector3(1, 0, 1), 0.6, "armor").poiseBreakT = 1;
+  foes.spawn("elite", new Vector3(0, 0, 2)).status.apply("STUN", { dur: 1 });
+  assert.equal(followUpTarget(game), null);
 });
 
 test("铜人砸地：闪避免伤、免控、不给战意；受击保护不挡流血", t => {

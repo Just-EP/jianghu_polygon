@@ -380,6 +380,17 @@ input, textarea {
   transition: opacity 0.2s;
 }
 .loot-hint.show { opacity: 1; }
+.loot-hint.combat {
+  padding: 6px 44px;
+  background: linear-gradient(90deg, transparent, #181613e8 18% 82%, transparent);
+  border-block: 1px solid;
+  border-image: linear-gradient(90deg, transparent, var(--gold), transparent) 1;
+  font-size: 17px;
+  font-weight: 700;
+  font-variant-numeric: tabular-nums;
+  white-space: nowrap;
+  transition-duration: 0.08s;
+}
 
 /* ============ Boss 血条 ============ */
 .boss-bar {

@@ -21,7 +21,7 @@ import {
   type WeaponItem,
 } from "./items";
 import { WEAPONS, RARITY, type WeaponId, type Rarity } from "./palette";
-import { basicAttack, castUltimate, releaseArrow, spendSkill, swapWeapon } from "./skills";
+import { basicAttack, castUltimate, followUp, followUpTarget, releaseArrow, spendSkill, swapWeapon } from "./skills";
 import { createArrowGeometry, createShurikenGeometry, createClawHeadGeometry } from "./meshFactory";
 import { damp, rand, TAU } from "./mathx";
 import {
@@ -325,10 +325,11 @@ export class Game {
 
       if (["w", "a", "s", "d"].includes(k)) this.keys.add(k);
       if (k === "home") { this.setCamera("classic"); return; }
-      if (k === "j" || k === "e") {
+      if (k === "j" || k === "e" || k === "q") {
         if (this.orbitDrag) return;
         this.updateAim();
       }
+      if (k === "q") this.player.tryParry();
       if (k === "tab") swapWeapon(this);
       if (k === "f3") { this.dbgEl?.classList.toggle("hidden"); }
       if (k === " ") {
@@ -553,7 +554,7 @@ export class Game {
     if (!pressed && !this.leftDown && !this.bufferedBasic) return;
     const p = this.player;
     if (p.dead || !p.status.canAct || p.dashing || this.weaponId === "bow") return;
-    const recovery = Math.max(this.basicCd, p.anim === "thrust" || p.anim === "slam" ? p.animT : 0);
+    const recovery = Math.max(this.basicCd, p.anim === "thrust" || p.anim === "slam" || p.anim === "finish" ? p.animT : 0);
     if (recovery > 0) {
       // 只记一次真实点按，长按的逐帧重试不排队。
       if (pressed && recovery <= 0.15) this.bufferedBasic = true;
@@ -711,15 +712,22 @@ export class Game {
   /* ---------------- 交互 ---------------- */
   private updateInteract() {
     this.nearInteract = null;
-    // 奇遇交互优先于场景固定交互
-    const enc = this.encounters.prompt();
-    if (enc) {
-      this.ui.hintEl.textContent = `[ F ] ${enc.label}`;
-      this.ui.hintEl.classList.add("show");
-      this.nearEncounter = true;
+    const hint = this.ui.hintEl;
+    const target = followUpTarget(this);
+    hint.classList.toggle("combat", !!target);
+    const enc = target ? null : this.encounters.prompt();
+    this.nearEncounter = !!enc;
+    if (target) {
+      const time = (Math.ceil(target.time * 10) / 10).toFixed(1);
+      hint.textContent = `[ F ] ${target.execute ? "破韧 · 处决" : "追击"}　${time}s`;
+      hint.classList.add("show");
       return;
     }
-    this.nearEncounter = false;
+    if (enc) {
+      hint.textContent = `[ F ] ${enc.label}`;
+      hint.classList.add("show");
+      return;
+    }
     let best = 99;
     for (const it of this.scenes.getInteractables()) {
       const d = Math.hypot(it.pos.x - this.player.pos.x, it.pos.z - this.player.pos.z);
@@ -729,7 +737,6 @@ export class Game {
       }
     }
 
-    const hint = this.ui.hintEl;
     if (this.nearInteract) {
       hint.textContent = `[ F ] ${this.nearInteract.label}`;
       hint.classList.add("show");
@@ -742,7 +749,9 @@ export class Game {
   }
 
   interact() {
-    if (this.traveling) return;
+    if (this.traveling || this.orbitDrag) return;
+    const target = followUpTarget(this);
+    if (target) return followUp(this, target.enemy, target.execute);
     if (this.encounters.interact()) return;
     if (this.nearInteract) {
       if (this.nearInteract.id.startsWith("gate-")) {

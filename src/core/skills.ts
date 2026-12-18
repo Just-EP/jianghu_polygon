@@ -172,7 +172,7 @@ function backstabTargets(game: Game, range: number, arc: number) {
 export function basicAttack(game: Game): boolean {
   const p = game.player;
   // 收招未结束时不出手 —— 返回 false，让调用方不要空转冷却
-  if (p.dead || !p.status.canAct || p.dashing || p.anim === "thrust" || p.anim === "slam") return false;
+  if (p.dead || !p.status.canAct || p.dashing || p.anim === "thrust" || p.anim === "slam" || p.anim === "finish") return false;
   const melee = meleeAction(game);
 
   const id = game.weaponId;
@@ -441,20 +441,78 @@ export function releaseArrow(game: Game) {
 }
 
 /* =======================================================================
- *  绝学
+ *  追击与处决
  * ===================================================================== */
-export type ActiveSkill = "dash" | "shadow" | "ult" | "art";
+const finishImpact = 0.16;
+
+function followUpDistance(game: Game, e: Enemy, execute: boolean) {
+  const { x, z } = game.player.pos;
+  const dx = e.pos.x - x, dz = e.pos.z - z;
+  const dist = Math.hypot(dx, dz);
+  if (dist > (execute ? 3.2 : 10)) return Infinity;
+  for (let d = 0.4; d < dist; d += 0.4) {
+    if (!game.scenes.collision.isFree(x + dx * d / dist, z + dz * d / dist, 0.2)) return Infinity;
+  }
+  return dist;
+}
+
+// 处决优先于追击；提示和按键共用选敌，落刀时不换人。
+export function followUpTarget(game: Game) {
+  const p = game.player;
+  if (p.dead || !p.status.canAct || p.anim === "finish" || p.leap) return null;
+  for (const execute of [true, false]) {
+    if (!execute && !p.counterT) break;
+    let nearest = Infinity;
+    let enemy: Enemy | null = null;
+    for (const e of game.enemies.list) {
+      if (e.dummy || e.state === "dead") continue;
+      if (execute && (!e.elite || e.boss || e.poiseBreakT <= finishImpact)) continue;
+      const dist = followUpDistance(game, e, execute);
+      if (dist < nearest) { nearest = dist; enemy = e; }
+    }
+    if (enemy) return { enemy, execute, time: execute ? enemy.poiseBreakT - finishImpact : p.counterT };
+  }
+  return null;
+}
+
+export function followUp(game: Game, e: Enemy, execute: boolean) {
+  const p = game.player;
+  p.interruptAttack();
+  p.dashing = 0;
+  p.facing = Math.atan2(e.pos.x - p.pos.x, e.pos.z - p.pos.z);
+  p.startAnim("finish", 0.44, 1, finishImpact);
+  game.audio.slash(0.8, execute ? 0.7 : 1.25);
+  meleeAction(game).after(finishImpact, () => {
+    if (p.anim !== "finish" || e.state === "dead" || followUpDistance(game, e, execute) === Infinity) return;
+    if (execute && e.poiseBreakT <= 0) return;
+    const color = execute ? 0xff6644 : 0x94ecff;
+    const at = e.pos.clone().setY(game.scenes.groundAt(e.pos.x, e.pos.z) + e.y);
+    game.effects.slashLine(p.pos, at, color);
+    if (execute) {
+      game.effects.cross(at, p.facing, color, 2);
+      game.effects.fracture(at, 2.8, 0xffcb73);
+      game.showDamage(at.clone().setY(at.y + 2.6), "处 决", "crit");
+    }
+    game.enemies.damage(e, execute ? Math.ceil(e.hp) : T(game, 2), {
+      color, poise: 30, hitstop: execute ? 0.15 : 0.07, shake: execute ? 0.75 : 0.3,
+    });
+  });
+}
+
+export type ActiveSkill = "dash" | "shadow" | "parry" | "ult" | "art";
 
 // 技能栏和按键走同一套判定，避免显示可用但按不出来。
 export function skillState(game: Game, skill: ActiveSkill) {
   const { player: p, weaponId: id } = game;
   const dash = skill === "dash" || skill === "shadow";
-  const cd = dash ? p.dashCd : skill === "art" ? game.artCd : game.ultCd;
+  const cd = dash ? p.dashCd : skill === "parry" ? p.parryWait : skill === "art" ? game.artCd : game.ultCd;
   if (!p.status.canAct) return { label: "受控", reason: "受控中，暂时无法出招" };
   if (cd > 0) {
     const label = (Math.ceil(cd * 10) / 10).toFixed(1);
-    return { label, reason: dash ? "闪避与掠影步共用调息" : "绝学调息中" };
+    const reason = skill === "parry" ? `还需 ${label} 秒才能弹反` : dash ? "闪避与掠影步共用调息" : "绝学调息中";
+    return { label, reason };
   }
+  if (skill === "parry") return { label: "", qi: 0 };
   const qi = skill === "dash" ? 8 : skill === "shadow" ? 22 :
     skill === "ult" ? WEAPONS[id].qi : game.rage >= 100 ? 0 : 60;
   if (p.qi < qi) {
